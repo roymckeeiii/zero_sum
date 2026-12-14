@@ -42,6 +42,44 @@ def project_dir(event):
     return os.environ.get("CLAUDE_PROJECT_DIR") or event.get("cwd") or os.getcwd()
 
 
+def repo_root(path):
+    """The nearest folder at or above `path` that holds .git (a clone or a worktree), or None. Routines clone several
+    repos side by side, so the repo an edit or commit touches is often not the one the session started in."""
+    d = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isdir(d):
+        d = os.path.dirname(d)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        parent = os.path.dirname(d)
+        if parent == d:
+            return None
+        d = parent
+
+
+CD = re.compile(r"^\s*cd\s+(\"[^\"]*\"|'[^']*'|\S+)\s*$")
+GIT_C = re.compile(r"\bgit\b(?:\s+-c\s+\S+)*\s+-C\s+(\"[^\"]*\"|'[^']*'|\S+)")
+
+
+def _resolve(base, arg):
+    arg = os.path.expandvars(os.path.expanduser(arg.strip("\"'")))
+    return os.path.normpath(arg if os.path.isabs(arg) else os.path.join(base, arg))
+
+
+def commit_dir(base, cmd):
+    """The folder the first `git commit` in `cmd` runs in: follows `cd X` before it and `git -C X` on it."""
+    wd = base
+    for seg in re.split(r"&&|;|\|\||\n", cmd):
+        m = CD.match(seg)
+        if m:
+            wd = _resolve(wd, m.group(1))
+            continue
+        if GIT_COMMIT.search(seg):
+            c = GIT_C.search(seg)
+            return _resolve(wd, c.group(1)) if c else wd
+    return wd
+
+
 def load_rules(root):
     path = os.path.join(root, ".claude", "hooks", "guard_rules.json")
     try:
@@ -100,7 +138,7 @@ def check_edit(root, rules, tool, inp):
     return None
 
 
-def check_bash(root, rules, cmd):
+def check_bash(root, rules, cmd, base=None):
     for seg in SEP.split(cmd):
         if ".github/workflows" in seg and WRITE_WORDS.search(seg) and not re.search(r"\bgit\s+rm\b", seg):
             return decide("deny", "No GitHub Actions workflows (CLAUDE.md): don't write files under "
@@ -122,7 +160,8 @@ def check_bash(root, rules, cmd):
             return decide("deny", rule.get("reason", "this command is not allowed in this repo"))
     if GIT_COMMIT.search(cmd):
         try:
-            return secret_gate(root, cmd)
+            target = repo_root(commit_dir(base or root, cmd)) or root
+            return secret_gate(target, cmd)
         except Exception as e:                         # fail closed: an unscanned commit could carry a key
             return decide("deny", f"The secret scan could not run ({type(e).__name__}: {e}), so the commit was "
                                   "stopped. Fix the scan, or ask Roy.")
@@ -189,22 +228,29 @@ def secret_gate(root, cmd):
 
 
 def pre(event):
-    root = project_dir(event)
-    rules = load_rules(root)
+    proj = project_dir(event)
     tool, inp = event.get("tool_name", ""), event.get("tool_input") or {}
     if tool in EDIT_TOOLS:
-        return check_edit(root, rules, tool, inp)
+        path = inp.get("file_path") or inp.get("notebook_path") or ""
+        full = path if os.path.isabs(path) else os.path.join(proj, path)
+        root = repo_root(full) or proj                 # the rules of the repo the file is in
+        return check_edit(root, load_rules(root), tool, {**inp, "file_path": full})
     if tool == "Bash":
-        return check_bash(root, rules, inp.get("command", ""))
+        base = event.get("cwd") or proj
+        root = repo_root(base) or proj
+        return check_bash(root, load_rules(root), inp.get("command", ""), base)
     return None
 
 
 def post(event):
     """Runs the repo's quick checks on the file just written; a failure is fed back to Claude (exit 2)."""
-    root = project_dir(event)
-    rules = load_rules(root)
+    proj = project_dir(event)
     inp = event.get("tool_input") or {}
-    rel = rel_path(root, inp.get("file_path", ""))
+    path = inp.get("file_path", "")
+    full = path if os.path.isabs(path) else os.path.join(proj, path)
+    root = repo_root(full) or proj
+    rules = load_rules(root)
+    rel = rel_path(root, full)
     if not rel or rel.startswith(".."):
         return 0
     problems = []
