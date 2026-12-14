@@ -1,0 +1,27 @@
+{
+  "merge_api": "batch-merge-only",
+  "deny_paths": [
+    ".env",
+    ".env.*",
+    "**/.env",
+    "**/.env.*"
+  ],
+  "reasons": {
+    ".env": "real keys live in Doppler, never in a file in this public repo"
+  },
+  "post_checks": [
+    {
+      "glob": "*.py",
+      "cmd": [
+        "ruff",
+        "check",
+        "--quiet",
+        "{file}"
+      ]
+    }
+  ],
+  "allow_paths": [
+    ".env.example",
+    "**/.env.example"
+  ]
+}
