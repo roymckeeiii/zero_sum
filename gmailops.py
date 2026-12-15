@@ -278,8 +278,15 @@ def remove_trash_filters(acc_id: str, key: str) -> int:
 def _filter_covers(who: object, key: str, same_mailbox: bool) -> bool:
     """Does a Gmail filter's `from` value reach mail from `key` (an address or "@domain")? Its own sender or a
     subdomain of a domain key, a filter for the address's whole domain ("@shop.com", or "shop.com" as Gmail allows;
-    not a bare top-level domain), and with same_mailbox (Protect) every spelling is_protected counts as the address."""
-    who = str(who or "").strip().lower()
+    not a bare top-level domain), and with same_mailbox (Protect) every spelling is_protected counts as the address.
+    A hand-made filter can list several senders ("a@x.com OR b@y.com", "a|b", "{a b}", "(a OR b)"): any of them counts."""
+    terms = [t for t in re.split(r"[\s|{}()]+", str(who or "").lower()) if t and t != "or"]
+    return any(_covers_one(t, key, same_mailbox) for t in terms)
+
+
+def _covers_one(who: str, key: str, same_mailbox: bool) -> bool:
+    """_filter_covers for one sender term."""
+    who = who.strip()
     if sender_matches(who, key):
         return True
     if key.startswith("@") or not who:
