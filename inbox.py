@@ -186,7 +186,7 @@ def messages(q: dict[str, list[str]]) -> dict[str, Any]:
             d = gmail(a["id"], p)
         except Exception as e:  # noqa: BLE001
             errors.append({"email": a["email"], "error": str(e)[:200]})
-            return [(a, m) for m in held], "", False
+            return [(a, m) for m in held], token, bool(token)   # kept: the next Load more asks again
         new_token = d.get("nextPageToken") or ""
         return [(a, m) for m in held] + [(a, m["id"]) for m in d.get("messages", [])], new_token, bool(new_token)
 
