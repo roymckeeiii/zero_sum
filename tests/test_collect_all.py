@@ -87,6 +87,41 @@ class CollectAll(unittest.TestCase):
         self.assertEqual(self.widen(365, 180), (True, "365"))             # so raising it again resumes
 
 
+class SubjectFill(unittest.TestCase):
+    """The subject fill (rows stored before subjects were kept): a message gone from Gmail is not read again every run."""
+
+    def test_a_gone_message_is_marked_and_the_fill_moves_on(self):
+        from fakes import Gmail
+        gone, alive = ["dead01", "dead02", "dead03"], ["live01"]
+        subject = {i: None for i in gone + alive}
+
+        def missing(p):   # newest first: the gone ones would fill every BACKFILL_STEP slot
+            return [(i,) for i in gone + alive if subject[i] is None][:p[1]]
+
+        def mark(p):
+            for i in p[1]:
+                subject[i] = ""
+            return []
+        db = Db().on("AND id = ANY(%s)", []).on("subject IS NULL", missing).on("SET subject = ''", mark)
+
+        def upsert(sql, rows):
+            for r in rows:
+                subject[r[1]] = r[11]
+        db.executemany = lambda sql, rows: upsert(sql, list(rows))
+        g = Gmail()
+        g.meta = {"live01": "Shop <deals@shop.com>"}
+        reads = []
+        with Patched(collector, db=db, gmail=g, gmail_list=lambda *a, **k: [], BACKFILL_STEP=3):
+            for _ in range(3):
+                g.reads.clear()
+                collector.collect_account({"id": "acc1", "email": "me@x.com"})
+                reads.append(sorted(p.split("?")[0].rsplit("/", 1)[-1] for p in g.reads if p.startswith("/messages/")))
+        self.assertEqual(reads[0], gone)                 # the first run finds them gone
+        self.assertEqual(reads[1], alive)                # and the next run moves on to the rest
+        self.assertEqual(subject["live01"] is not None, True)
+        self.assertEqual({subject[i] for i in gone}, {""})
+
+
 class SortEndpoints(unittest.TestCase):
     def setUp(self):
         self.db = Db()
