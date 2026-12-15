@@ -297,8 +297,8 @@ class Tables(Db):
                 self.sorts[p[2]]["kept"] += p[1]
             return []
         if s.startswith("UPDATE unified.ai_sort SET status = 'active'"):
-            if p[0] in self.sorts:
-                self.sorts[p[0]]["status"] = "active"
+            if p[-1] in self.sorts:
+                self.sorts[p[-1]]["status"] = "active"
             return []
         if s.startswith("UPDATE unified.ai_sort SET status = %s"):
             if p[1] in self.sorts:

@@ -1,6 +1,6 @@
 """The AI path: every call is counted against the daily cap, busy-provider errors are retried a bounded number of
 times, untrusted email text travels as fenced data, and an AI sort parked by a transient error is picked up again."""
-import email.message, io, json, os, sys, unittest, urllib.error
+import email.message, io, json, os, sys, time, unittest, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -254,6 +254,21 @@ class SortResume(unittest.TestCase):
         with Patched(cleanup, _ai_sort_ids=lambda *a, **k: 0):
             cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
         self.assertIn("status = 'active', retries = 0", self.db.said("UPDATE unified.ai_sort SET")[-1][0])
+
+    def test_a_finished_pass_hands_over_from_when_the_mail_was_listed(self):
+        # mail that arrives while the pass works is the new-mail run's; last_ts = the pass's end left it unjudged
+        before, inside = time.time(), []
+
+        def judge(*a, **k):
+            time.sleep(0.05)       # the pass takes a while
+            inside.append(time.time())
+            return 0
+        with Patched(cleanup, _ai_sort_ids=judge):
+            cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
+        sql, params = self.db.said("UPDATE unified.ai_sort SET")[-1]
+        self.assertIn("last_ts = to_timestamp(%s)", sql)
+        self.assertNotIn("last_ts = now()", sql)
+        self.assertTrue(before <= params[0] < inside[0], (before, params, inside))
 
     def test_the_local_history_lookup_is_scoped_to_the_account(self):
         self.db.on("FROM unified.ai_sort WHERE addr", [("r", "keep")])
