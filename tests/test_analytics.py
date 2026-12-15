@@ -27,6 +27,23 @@ class Zone(unittest.TestCase):
         self.assertEqual(params, ("America/New_York", 7, ["acc1"]))
         self.assertEqual(out["tz"], "America/New_York")
 
+    def test_inbox_zero_utc_times_are_compared_in_utc(self):
+        # Inbox Zero's "createdAt" is UTC in a timestamp without time zone: compared with plain now() it moved by the
+        # database session's offset (a rule run 25 hours ago counted as "last day" under America/Detroit)
+        _, _, _, db = self.run_overview("UTC")
+        sql, _ = db.said('FROM "ExecutedRule"')[0]
+        self.assertIn('er."createdAt" > (now() AT TIME ZONE \'UTC\') - make_interval', sql)
+
+    def test_newsletter_writes_store_utc(self):
+        import actions
+        db = Db()
+        actions._newsletter(db, "acc1", "a@b.com", "UNSUBSCRIBED")
+        sql, _ = db.said('INSERT INTO "Newsletter"')[0]
+        self.assertEqual(sql.count("now() AT TIME ZONE 'UTC'"), 2)
+        with open(os.path.join(os.path.dirname(HERE), "actions.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertNotIn('"updatedAt" = now() \'', src)
+
     def test_an_unknown_missing_or_odd_zone_is_utc_and_never_reaches_the_query_unchecked(self):
         for tz in (None, "", "Mars/Olympus", "UTC'; DROP TABLE x; --", "x" * 65):
             out, _, params, db = self.run_overview(tz)

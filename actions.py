@@ -75,9 +75,11 @@ def sender_accounts(addr: str) -> list[str]:
 
 
 def _newsletter(c: Any, acc_id: str, addr: str, status: str) -> None:
+    # Inbox Zero keeps "updatedAt" as UTC in a timestamp without time zone (as rulesync.NOW): plain now() would be
+    # written in the database session's time zone
     c.execute('INSERT INTO "Newsletter" (id, "updatedAt", email, status, "emailAccountId") '
-              'VALUES (%s, now(), %s, %s::"NewsletterStatus", %s) ON CONFLICT (email, "emailAccountId") '
-              'DO UPDATE SET status = EXCLUDED.status, "updatedAt" = now()', (new_id(), addr, status, acc_id))
+              'VALUES (%s, now() AT TIME ZONE \'UTC\', %s, %s::"NewsletterStatus", %s) ON CONFLICT (email, "emailAccountId") '
+              'DO UPDATE SET status = EXCLUDED.status, "updatedAt" = now() AT TIME ZONE \'UTC\'', (new_id(), addr, status, acc_id))
 
 
 # DEFAULT - Roy may change: tries before a pending protection is given up on (shown as "gave up" on the Cleanup tab;
@@ -243,6 +245,23 @@ def _archive_existing(acc_id: str, addr: str, keep: str | None = None) -> int:
     with db() as c:
         c.execute("UPDATE unified.msg SET inbox = %s WHERE account_id = %s AND id = ANY(%s)", (False, acc_id, acted))
     return n
+
+
+def _out_of_inbox(acc_id: str, ids: list[str]) -> None:
+    """Mark mail this app just moved out of the Gmail inbox (archive, Trash, Spam, Quarantine) out of the local inbox
+    too, by id, so the Cleanup tab and the analytics stop counting it as in the inbox."""
+    if ids:
+        with db() as c:
+            c.execute("UPDATE unified.msg SET inbox = %s WHERE account_id = %s AND id = ANY(%s)", (False, acc_id, ids))
+
+
+def _cleared(acc_id: str, addr: str, kq: Any, moved: list[str]) -> None:
+    """After Trash or Spam: with no keep words the sender's local history goes; with keep words only the moved mail
+    leaves the local inbox (the kept mail stays, in Gmail and here)."""
+    if kq:
+        _out_of_inbox(acc_id, moved)
+    else:
+        _drop_rows(acc_id, addr)
 
 
 def _drop_rows(acc_id: str, addr: str) -> None:
@@ -484,39 +503,40 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
                         note.append("no unsubscribe link" + ("" if act != "unsubscribe" else ": use Block or Quarantine"))
                 if act == "unsub_delete":  # and clear it out: Trash now, future mail straight to Trash
                     _filter(a, addr, TRASH_FILTER, "trash", keep=kq, source=act)
-                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr)} moved to Trash, "
-                                "future mail goes to Trash")
-                    if not kq:
-                        _drop_rows(a, addr)
+                    moved: list[str] = []
+                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr, acted=moved)} "
+                                "moved to Trash, future mail goes to Trash")
+                    _cleared(a, addr, kq, moved)
                 if act in ("quarantine", "unsub_quarantine"):  # held for review on the Quarantine tab, now and in future
                     lid = label_id(a, QUARANTINE)
                     _filter(a, addr, {"addLabelIds": [lid], "removeLabelIds": ["INBOX"]}, "quarantine", keep=kq, source=act)
-                    moved: list[str] = []
+                    moved = []
                     n = _modify_existing(a, _existing(act, addr, kq), add=[lid],
                                          remove=["INBOX"], sender=addr, acted=moved)  # every folder, every year
                     note.append(f"filter added, {n} moved to {QUARANTINE}")
-                    with db() as c:
-                        c.execute("UPDATE unified.msg SET inbox = %s WHERE account_id = %s AND id = ANY(%s)", (False, a, moved))
+                    _out_of_inbox(a, moved)
                 if act in ("autoarchive", "unsub_archive"):
                     _filter(a, addr, ARCHIVE_FILTER, "archive", keep=kq, source=act)
                     note.append(f"filter added, {_archive_existing(a, addr, kq)} archived")
                 elif act == "archive":
                     note.append(f"{_archive_existing(a, addr, kq)} archived")
                 elif act == "delete":
-                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr)} moved to Trash")
-                    if not kq:
-                        _drop_rows(a, addr)
+                    moved = []
+                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr, acted=moved)} "
+                                "moved to Trash")
+                    _cleared(a, addr, kq, moved)
                 elif act == "block":
                     _filter(a, addr, TRASH_FILTER, "trash", keep=kq, source=act)
+                    moved = []
                     note.append(f"filter added (future mail goes to Trash), "
-                                f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr)} moved to Trash")
-                    if not kq:
-                        _drop_rows(a, addr)
+                                f"{_modify_existing(a, _existing(act, addr, kq), add=['TRASH'], sender=addr, acted=moved)} "
+                                "moved to Trash")
+                    _cleared(a, addr, kq, moved)
                 elif act == "spam":
-                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['SPAM'], remove=['INBOX'], sender=addr)} "
+                    moved = []
+                    note.append(f"{_modify_existing(a, _existing(act, addr, kq), add=['SPAM'], remove=['INBOX'], sender=addr, acted=moved)} "
                                 "reported as spam")
-                    if not kq:
-                        _drop_rows(a, addr)
+                    _cleared(a, addr, kq, moved)
                 elif act in ("keep", "reset"):  # back to normal delivery: none of this app's filters may keep moving
                     n = remove_app_filters(a, addr, kinds=AUTOMATION_KINDS + (("star",) if act == "reset" else ()))
                     if n:  # this sender's mail (Trash, archive and quarantine alike)
@@ -543,7 +563,7 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
                     if status:
                         _newsletter(c, a, addr, status)
                     elif act == "reset":
-                        c.execute('UPDATE "Newsletter" SET status = NULL, "updatedAt" = now() '
+                        c.execute('UPDATE "Newsletter" SET status = NULL, "updatedAt" = now() AT TIME ZONE \'UTC\' '
                                   'WHERE lower(email) = %s AND "emailAccountId" = %s', (addr, a))
                 held = held_note()   # mail Gmail's from: search found that is not really from addr
                 if held:
@@ -729,7 +749,7 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
     if act == "release" and sender:
         with db() as c:
             for acc in sender_accounts(sender):
-                c.execute('UPDATE "Newsletter" SET status = NULL, "updatedAt" = now() '
+                c.execute('UPDATE "Newsletter" SET status = NULL, "updatedAt" = now() AT TIME ZONE \'UTC\' '
                           'WHERE lower(email) = %s AND "emailAccountId" = %s AND status::text = \'AUTO_ARCHIVED\'',
                           (sender, acc))
     partial = lookups_end()
@@ -760,7 +780,11 @@ def _plan_action(acc_id: str, addr: str, action: str, crit_extra: dict[str, str]
         filt, add, rem = TRASH_FILTER, ["TRASH"], []
     _filter(acc_id, addr, filt, "keep_star" if action == "keep" else {"delete": "trash"}.get(action, action),
             query=crit_extra.get("query"), negated=crit_extra.get("negatedQuery"), source="plan")
-    return _modify_existing(acc_id, plan_query(addr, action, query_extra), add=add, remove=rem, sender=addr)
+    moved: list[str] = []
+    n = _modify_existing(acc_id, plan_query(addr, action, query_extra), add=add, remove=rem, sender=addr, acted=moved)
+    if action != "keep":   # archive, quarantine and delete all take the mail out of the inbox
+        _out_of_inbox(acc_id, moved)
+    return n
 
 
 PLAN_EXISTING = {"keep": "-is:starred -in:trash -in:spam", "archive": "in:inbox",
