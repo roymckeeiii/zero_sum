@@ -145,6 +145,12 @@ class Guards(unittest.TestCase):
         with self.assertRaises(ValueError):
             cleanup.keep_query([f"w{i}" for i in range(11)])
         self.assertEqual(cleanup.keep_query(["-order", " receipt "]), "subject:(order OR receipt)")
+        # every leading hyphen goes, not only the first run: "- -promo" became subject:(-promo), and a delete
+        # group built on it trashed the mail whose subject did NOT say promo
+        self.assertEqual(cleanup.keep_query(["- -promo", "--sale", " - - deal"]), "subject:(promo OR sale OR deal)")
+        self.assertEqual(cleanup.keep_query(["half-price"]), "subject:(half-price)")   # inner hyphens stay
+        with self.assertRaises(ValueError):
+            cleanup.keep_query(["- - -"])
 
     def test_a_keep_word_too_long_is_refused_not_cut_mid_word(self):
         # cut at 40 characters, "... loyal customers" became the phrase "... loyal custom": Gmail matches whole words,
