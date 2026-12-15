@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from core import ACC, POOL, db, env_number, gmail, gmail_list, header, pg_text, set_setting, setting
-from guard import KEEP_WORD_MAX, frm, is_protected, protected_set, sender_addr, subject_has
+from guard import KEEP_WORD_MAX, flag, frm, is_protected, protected_set, sender_addr, subject_has
 
 KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 MODEL = os.environ.get("AI_MODEL", "anthropic/claude-haiku-5.5")
@@ -343,16 +343,17 @@ def skip(d: dict[str, Any]) -> dict[str, Any]:
     by a plan): skipping it later stops it again instead of marking it skipped. Once they are gone (Keep or Reset on
     the sender, or another action replaced them) it is simply new."""
     addr = str(d.get("addr") or "").strip().lower()
+    undo = flag(d, "undo")
     with db() as c:
         old = c.execute("SELECT status FROM unified.ai_plan WHERE addr = %s FOR UPDATE", (addr,)).fetchone()
-        if d.get("undo"):
+        if undo:
             live = old and old[0] in ("applied", "partial") and c.execute(
                 "SELECT 1 FROM unified.filter WHERE addr = %s AND source LIKE 'plan%%' LIMIT 1", (addr,)).fetchone()
             status = "partial" if live else "new"
         else:
             status = "applied" if old and old[0] == "partial" else "skipped"
         c.execute("UPDATE unified.ai_plan SET status = %s, updated_at = now() WHERE addr = %s", (status, addr))
-    return {"ok": True, "status": status, **({"note": STOPPED_NOTE} if status == "applied" and not d.get("undo") else {})}
+    return {"ok": True, "status": status, **({"note": STOPPED_NOTE} if status == "applied" and not undo else {})}
 
 
 # ---------------------------------------------------------------- AI sort: judge each email by a plain-English rule
@@ -476,7 +477,8 @@ def background_on() -> bool:
 
 
 def set_background(d: dict[str, Any]) -> dict[str, bool]:
-    if d.get("on") and not KEY:
+    on = flag(d, "on")
+    if on and not KEY:
         raise PermissionError("AI is not configured: set OPENROUTER_API_KEY (and optionally AI_MODEL)")
-    set_setting("ai_background", "1" if d.get("on") else "0")
+    set_setting("ai_background", "1" if on else "0")
     return {"ok": True}

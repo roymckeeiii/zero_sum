@@ -328,6 +328,16 @@ class Progress(unittest.TestCase):
             ai.set_background({"on": False})   # turning it off always works
         self.assertEqual(stored, {"ai_background": "0"})
 
+    def test_the_background_switch_takes_only_json_true_or_false(self):
+        stored = {}
+        with Patched(ai, KEY="k", set_setting=stored.__setitem__):
+            for on in ("false", "0", 1, "yes"):
+                with self.assertRaises(ValueError, msg=on):
+                    ai.set_background({"on": on})
+            self.assertEqual(stored, {})                      # nothing was switched on
+            ai.set_background({})                             # missing means off
+        self.assertEqual(stored, {"ai_background": "0"})
+
 
 class AnalyzeOnce(unittest.TestCase):
     """One analysis at a time: a second click on Analyze, or the background analyst, while one is starting or
@@ -428,6 +438,13 @@ class PartlyAppliedPlan(unittest.TestCase):
     def test_review_again_after_a_skip_is_a_new_plan(self):
         self.db.on("SELECT status FROM unified.ai_plan", [("skipped",)])
         self.assertEqual(ai.skip({"addr": "deals@shop.com", "undo": True})["status"], "new")
+
+    def test_undo_must_be_json_true_or_false(self):
+        self.db.on("SELECT status FROM unified.ai_plan", [("skipped",)])
+        for undo in ("false", "0", 1):
+            with self.assertRaises(ValueError, msg=undo):
+                ai.skip({"addr": "deals@shop.com", "undo": undo})
+        self.assertEqual(self.status_set("UPDATE unified.ai_plan SET status"), [])
 
     def test_skipping_a_new_plan_skips_it(self):
         self.db.on("SELECT status FROM unified.ai_plan", [("new",)])
