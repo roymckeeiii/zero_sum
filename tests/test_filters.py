@@ -607,6 +607,12 @@ class Removed(World):
         cleanup.quarantine_action({"action": "release", "sender": S})
         self.assertEqual(self.deleted(), ["F3"])
 
+    def test_releasing_a_sender_with_nothing_held_still_removes_its_quarantine_filter(self):
+        # its mail in this account was already deleted or released: the filter must not keep quarantining new mail
+        r = cleanup.quarantine_action({"action": "release", "sender": S})
+        self.assertEqual(self.deleted(), ["F3"])
+        self.assertIn("quarantine filter removed", r["results"][0]["note"])
+
 
 class SenderAccounts(World):
     """A sender action reaches every linked account that knows the sender locally: its collected history

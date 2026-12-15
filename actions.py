@@ -610,6 +610,17 @@ def quarantine_count(q: object = None) -> dict[str, int]:
 QACTIONS = {"delete": "moved to Trash", "archive": "archived (label removed)", "release": "back in the inbox"}
 
 
+def _drop_quarantine_filter(account_id: str, sender: str) -> str:
+    """Releasing a sender removes its quarantine filter, in every account that has one: what to add to the note."""
+    try:
+        with _sender_lock(account_id, sender):
+            if remove_app_filters(account_id, sender, kinds=("quarantine",), exact=True):
+                return ", quarantine filter removed"
+    except SenderBusy:
+        return f"; quarantine filter not removed: {BUSY_NOTE}"
+    return ""
+
+
 def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
     """delete / archive / release quarantined mail: chosen messages (items), one sender (sender), or all (all=true).
     Releasing a sender also removes its quarantine filter, so new mail reaches the inbox again."""
@@ -658,6 +669,10 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
                 if refused:
                     results.append({"email": a["email"], "ok": False,
                                     "note": f"0 {QACTIONS[act]}; {refused} not in {QUARANTINE}, left alone"})
+                elif act == "release" and sender:   # none of its mail is held here now, but its filter may still be
+                    note = _drop_quarantine_filter(a["id"], sender)
+                    if note:
+                        results.append({"email": a["email"], "ok": True, "note": f"0 {QACTIONS[act]}{note}"})
                 continue
             add = {"delete": ["TRASH"], "archive": [], "release": ["INBOX"]}[act]
             senders: set[str] | None = None
@@ -700,12 +715,7 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
             if unchecked:
                 note += "; " + unchecked_note(unchecked, n)
             if act == "release" and sender:
-                try:
-                    with _sender_lock(a["id"], sender):
-                        if remove_app_filters(a["id"], sender, kinds=("quarantine",), exact=True):
-                            note += ", quarantine filter removed"
-                except SenderBusy:
-                    note += f"; quarantine filter not removed: {BUSY_NOTE}"
+                note += _drop_quarantine_filter(a["id"], sender)
             results.append({"email": a["email"], "ok": True, "note": note})
         except Exception as e:  # noqa: BLE001
             results.append({"email": a["email"], "ok": False, "note": str(e)[:200]})
