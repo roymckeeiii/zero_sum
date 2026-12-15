@@ -455,9 +455,12 @@ def undo_action(d: dict[str, Any]) -> dict[str, Any]:
         held, ids = [i for i in ids if i in mine], [i for i in ids if i not in mine]
     try:
         n = _batch(acc, ids, add=back_add, remove=back_rem, record=False, after_chunk=renew)
-        if held:
-            n += _batch(acc, held, add=["INBOX"], remove=[x for x in back_rem if x != "INBOX"], record=False,
-                        after_chunk=renew)
+        # Held mail comes out of Trash / Spam into the inbox. Mail that was only archived (an Archive or Release from
+        # the Quarantine tab) was out of the inbox before and after the change: it stays archived.
+        held_add = ["INBOX"] if {"TRASH", "SPAM"} & set(back_rem) else []
+        held_rem = [x for x in back_rem if x != "INBOX"]
+        if held and (held_add or held_rem):
+            n += _batch(acc, held, add=held_add, remove=held_rem, record=False, after_chunk=renew)
     except Exception:
         with db() as c:   # nothing (or not everything) was put back: let the person try again (if the claim is ours)
             c.execute("UPDATE unified.action_log SET undo_started_at = NULL WHERE id = %s AND undo_started_at = %s",
@@ -472,7 +475,7 @@ def undo_action(d: dict[str, Any]) -> dict[str, Any]:
         # restored messages (only those ids: the account's whole Trash is never listed) are read back from Gmail in the
         # background, after this request has answered. _store(refill=True) sets the flag from the labels Gmail
         # returns, and also reads back the rows Delete/Block dropped, so the sender shows up again.
-        inbox = held + (ids if "INBOX" in back_add else [])
+        inbox = (held if held_add else []) + (ids if "INBOX" in back_add else [])
         out = ids if "INBOX" in back_rem else []
         with db() as c:
             for flag, which in ((True, inbox), (False, out)):
@@ -486,8 +489,10 @@ def undo_action(d: dict[str, Any]) -> dict[str, Any]:
             _background(_undo_read_back, aid, acc, check, rest)
     except Exception as e:  # noqa: BLE001 - the mail itself is restored; the collector fills the rest
         log("cleanup-error", f"undo #{aid}: history not refreshed: {e}"[:300], ACC.email(acc))
-    note = (f"{len(held)} from a protected sender or your own address went back to the inbox, not to where the "
-            "change had taken them from") if held else ""
+    note = ((f"{len(held)} from a protected sender or your own address went back to the inbox, not to where the "
+             "change had taken them from") if held_add else
+            (f"{len(held)} from a protected sender or your own address stayed archived, not put back where the "
+             "change had taken them from")) if held else ""
     log("cleanup", f"undo #{aid}: {n} messages restored" + (f"; {note}" if note else ""), ACC.email(acc))
     return {"ok": True, "restored": n, **({"held": len(held), "note": note} if held else {})}
 

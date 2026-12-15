@@ -222,6 +222,20 @@ class EntryPoints(World):
         self.assertEqual((r["restored"], r["held"]), (2, 1))
         self.assertIn("protected", r["note"])
 
+    def test_undoing_a_quarantine_archive_leaves_a_since_protected_senders_mail_archived(self):
+        # Quarantine "Archive" only took the label off (the mail was out of the inbox before and after); the bank
+        # was protected afterwards, then Undo pressed. Its mail must not be put in the inbox, where it never was.
+        self.db.on("UPDATE unified.action_log SET undo_started_at = now()",
+                   [("acc1", [], ["Label_Q"], ["aa11bb", "aa22cc"], "T0")])
+        self.db.on("SELECT id, from_addr FROM unified.msg", [("aa11bb", JUNK), ("aa22cc", BANK)])
+        self.g.meta = {"aa11bb": JUNK, "aa22cc": BANK}
+        r = cleanup.undo_action({"id": 7})
+        bodies = [c[3] for c in self.g.changes("batchModify")]
+        self.assertEqual(bodies, [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": []}])
+        self.assertNotIn(True, [p[0] for _, p in self.db.said("UPDATE unified.msg SET inbox")])
+        self.assertEqual(r["held"], 1)
+        self.assertIn("stayed archived", r["note"])
+
     def test_undo_knows_a_since_protected_sender_that_delete_read_from_gmail(self):
         # old mail is not in the local history: Quarantine Delete read its sender from Gmail (unified.sender_seen).
         # Undo must use that too, or the protected bank's mail goes back into Quarantine instead of the inbox
