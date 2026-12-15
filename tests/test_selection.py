@@ -33,6 +33,11 @@ class SelectionFollowsTheMessage(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("PLAN-MODE OK", r.stdout)
 
+    def test_suggest_preview_matches_the_subject_not_the_count(self):
+        r = subprocess.run(["node", os.path.join(HERE, "suggest_preview.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("SUGGEST-PREVIEW OK", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
