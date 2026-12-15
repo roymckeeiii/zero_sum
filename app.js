@@ -407,6 +407,7 @@ async function runSender(s, a, b, ai) {
       (r.manual.length ? `<p>Finish unsubscribing by opening these (one per account):</p><ul>` +
         r.manual.map((m) => `<li>${esc(m.email)}: <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(m.url.slice(0, 80))}</a></li>`).join("") + "</ul>" : "") + "</div>";
   } catch (err) { $("#c-result").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+  forgetRecent(s.addr);
   loadSenders();
 }
 /* Undo: every bulk change is recorded with the messages it touched (gmailops.py _record) */
@@ -435,15 +436,20 @@ $("#c-undo").onclick = async (e) => {
   e.target.disabled = true;
   try { const r = await api("/api/undo", { id: Number(id) }); $("#c-result").innerHTML = `<div class="card">${fmt(r.restored)} messages restored${r.note ? `; ${esc(r.note)}` : ""}.</div>`; }
   catch (err) { $("#c-result").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
-  loadUndo(); loadSenders();
+  forgetRecent(); loadUndo(); loadSenders();
 };
 $("#c-undo-box").ontoggle = () => { if ($("#c-undo-box").open) loadUndo(); };
 
 /* 20 most recent emails from a sender, as a list (shared by Cleanup and AI Cleanup) */
+// A failed read is not kept (the next peek asks again), and a sender's entry is dropped once an action moves its mail.
 const recentCache = {};
 async function recent(addr) {
-  if (!recentCache[addr]) recentCache[addr] = api(`/api/sender/recent?addr=${encodeURIComponent(addr)}&n=20`).then((d) => d.items);
+  if (!recentCache[addr]) recentCache[addr] = api(`/api/sender/recent?addr=${encodeURIComponent(addr)}&n=20`).then((d) => d.items)
+    .catch((err) => { delete recentCache[addr]; throw err; });
   return recentCache[addr];
+}
+function forgetRecent(addr) {   // no address: every sender (undo and Quarantine can touch any of them)
+  for (const k of addr ? [addr] : Object.keys(recentCache)) delete recentCache[k];
 }
 function recentList(items, tag) {
   if (!items.length) return `<div class="note">No mail found.</div>`;
@@ -703,6 +709,7 @@ $("#ai-body").onclick = async (e) => {
       const r = await api("/api/ai/apply", { addr: p.addr, groups: p.groups, default: p.default, mode: p.mode || "words", rule: p.keep_rule || "" });
       $("#ai-result").innerHTML = `<div class="card"><b>Applied: ${esc(p.addr)}</b>${partlyDone(r)}<ul>` + r.results.map((x) => `<li class="${x.ok ? "" : "err"}">${esc(x.email)}: ${esc(x.note)}</li>`).join("") + "</ul></div>";
     } catch (err) { $("#ai-result").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+    forgetRecent(p.addr);
     loadPlans();
   }
 };
@@ -761,6 +768,7 @@ async function qact(body, ask) {
     $("#q-result").innerHTML = `<div class="card">${partlyDone(r)}<ul>` + (r.results.length ? r.results.map((x) => `<li class="${x.ok ? "" : "err"}">${esc(x.email)}: ${esc(x.note)}</li>`).join("")
       : "<li>Nothing to do.</li>") + "</ul></div>";
   } catch (e) { $("#q-result").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+  forgetRecent();
   loadQuarantine();
 }
 const QVERB = { delete: "Move to Trash", archive: "Archive (remove the label)", release: "Release (back to the inbox, or the archive if it was archived)" };
