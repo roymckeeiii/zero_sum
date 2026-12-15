@@ -145,6 +145,8 @@ def _ai_sort_existing(addr: str, rule: str, action: str, token: object | None = 
         for a in ACC.list():   # the inbox and the rest apart: Undo puts back in the inbox only what was in it
             q = f"{frm(addr)} -in:trash -in:spam {SKIP}" + (f" -label:{QUARANTINE}" if action == "quarantine" else "")
             pairs += [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{q} in:inbox"), "messages", MAX_BULK)]
+            if action == "archive":   # archiving changes nothing on mail already out of the inbox: not worth AI calls
+                continue
             out = [m["id"] for m in gmail_list(a["id"], qs(f"{q} -in:inbox"), "messages", MAX_BULK)]
             pairs += [(a, i) for i in out]
             archived |= {(a["id"], i) for i in out}

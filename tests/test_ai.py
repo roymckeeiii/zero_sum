@@ -264,6 +264,18 @@ class SortResume(unittest.TestCase):
         cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete", old)
         self.assertEqual([s for s, _ in self.db.said("UPDATE unified.ai_sort SET status = %s")], [])
 
+    def test_an_archive_sort_judges_only_inbox_mail(self):
+        listed = []
+
+        def gl(a, path, key, limit):
+            listed.append(path)
+            return [{"id": "m1"}]
+        seen = []
+        with Patched(cleanup, gmail_list=gl, _ai_sort_ids=lambda addr, rule, action, pairs, *a: seen.append(pairs) or 0):
+            cleanup._ai_sort_existing("deals@shop.com", "keep news", "archive")
+        self.assertEqual(len(listed), 1)              # in:inbox only: archived mail would get no change
+        self.assertEqual(len(seen[0]), 1)
+
     def test_the_local_history_lookup_is_scoped_to_the_account(self):
         self.db.on("FROM unified.ai_sort WHERE addr", [("r", "keep")])
         with Patched(ai, classify=lambda rule, items: [True] * len(items)):
