@@ -619,6 +619,22 @@ class WordPlanApplyUndo(Flow):
         self.assertEqual({(a, i): self.g.where(a, i) for a in self.g.box for i in self.g.box[a]}, before)
 
 
+class KeepWordsLocalInbox(Flow):
+    """Archive, auto-archive and Quarantine with keep words: mail a keep word holds in the Gmail inbox stays in the
+    inbox in the local history too (it used to be marked out of the inbox with all the sender's other mail)."""
+
+    def test_kept_mail_stays_in_the_local_inbox(self):
+        for act in ("archive", "autoarchive", "quarantine"):
+            with self.subTest(act=act):
+                self.setUp()
+                actions.sender_action({"addr": SHOP, "action": act, "keep": ["order"]})
+                self.assertIn("INBOX", self.g.where("acc1", "a00002"))          # the order mail is kept in Gmail
+                self.assertTrue(self.db.msg[("acc1", "a00002")]["inbox"])       # and in the local history
+                self.assertNotIn("INBOX", self.g.where("acc1", "a00001"))
+                self.assertFalse(self.db.msg[("acc1", "a00001")]["inbox"])
+                self.assertFalse(self.db.msg[("acc2", "b00001")]["inbox"])
+
+
 class QuarantineTab(Flow):
     def test_quarantine_a_sender_release_it_then_quarantine_again_delete_all_and_undo(self):
         out = self.ok("POST", "/api/sender", {"addr": SHOP, "action": "quarantine"})
