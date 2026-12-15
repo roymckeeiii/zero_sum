@@ -28,6 +28,11 @@ class SelectionFollowsTheMessage(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("DIALOG-CANCEL OK", r.stdout)
 
+    def test_a_plan_keeps_its_word_groups_in_ai_mode(self):
+        r = subprocess.run(["node", os.path.join(HERE, "plan_mode.js")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PLAN-MODE OK", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

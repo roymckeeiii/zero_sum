@@ -634,8 +634,11 @@ function readCard(i) {  // editor state back into S.plans[i]
   if (!card || !OPEN_PLAN.has(p.status)) return p;
   const rule = card.querySelector('[data-f="rule"]');
   if (rule) { if (rule.value !== p.keep_rule) p._verdicts = null; p.keep_rule = rule.value; }
-  p.groups = [...card.querySelectorAll(".g[data-gi]")].map((g) => ({ label: g.querySelector('[data-f="label"]').value.trim(),
-    words: g.querySelector('[data-f="words"]').value.split(",").map((w) => w.trim()).filter(Boolean), action: g.querySelector('[data-f="action"]').value }));
+  // the AI-mode card draws no group rows: read them only in word mode, or a switch to AI and back loses every group
+  if ((p.mode || "words") === "words") {
+    p.groups = [...card.querySelectorAll(".g[data-gi]")].map((g) => ({ label: g.querySelector('[data-f="label"]').value.trim(),
+      words: g.querySelector('[data-f="words"]').value.split(",").map((w) => w.trim()).filter(Boolean), action: g.querySelector('[data-f="action"]').value }));
+  }
   p.default = card.querySelector('[data-f="default"]').value;
   return p;
 }
