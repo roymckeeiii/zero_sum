@@ -161,7 +161,8 @@ def keep_query(words: Iterable[Any] | None) -> str | None:
         raise ValueError("at most 10 keep words per group")
     for w in raw:
         clean = re.sub(r"[^\w\s'&$%!-]", " ", str(w), flags=re.U).strip().lstrip("-").strip()  # "-word" would negate
-        if not clean:   # dropped, the mail it was meant to keep would get the destructive action with the rest
+        if not re.search(r"[^\W_]", clean):   # empty, or symbols only ("!!!"): nothing for subject:() to match;
+            # dropped, the mail it was meant to keep would get the destructive action with the rest
             raise ValueError(f"the keep word {str(w)[:40]!r} has no letters or digits")
         if len(clean) > KEEP_WORD_MAX:   # cut, "loyal customers" became "loyal custom": Gmail matches whole words
             raise ValueError(f"the keep word {str(w)[:40]!r}... is longer than {KEEP_WORD_MAX} characters: use a shorter part of it")
