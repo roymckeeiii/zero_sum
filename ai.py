@@ -8,12 +8,12 @@ a fixed set of actions, short cleaned keep words, or one verdict per numbered em
 """
 import collections, datetime, json, os, re, secrets, threading, time, urllib.error, urllib.parse, urllib.request
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from core import ACC, POOL, db, env_number, gmail, gmail_list, header, pg_text, set_setting, setting
-from guard import KEEP_WORD_MAX, frm, is_protected, protected_set, sender_addr, subject_has
+from guard import KEEP_WORD_MAX, SENDER, frm, is_protected, mailbox, own_address, protected_set, sender_addr, subject_has
 
 KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 MODEL = os.environ.get("AI_MODEL", "anthropic/claude-haiku-5.5")
@@ -306,7 +306,7 @@ def analyze(d: dict[str, Any]) -> dict[str, Any]:
                 "AND NOT EXISTS (SELECT 1 FROM unified.ai_plan p WHERE p.addr = m.from_addr) "
                 "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
                 "GROUP BY 1 ORDER BY count(*) DESC LIMIT %s", ([a["id"] for a in ACC.list()], n * 2)).fetchall()
-        addrs = [r[0] for r in rows if not is_protected(r[0], prot)][:n]
+        addrs = plannable([r[0] for r in rows], prot)[:n]
     if not _claim(len(addrs)):   # another click or the background analyst got there while the senders were picked
         return {"started": False, "running": _running}
     try:
@@ -435,9 +435,16 @@ def background_plan() -> None:
             "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
             "GROUP BY 1 HAVING count(*) >= %(min)s ORDER BY 2 DESC LIMIT %(n)s",
             {"live": [a["id"] for a in ACC.list()], "min": MIN_EMAILS, "n": PLANS_PER_RUN * 3}).fetchall()
-    addrs = [a for a, _ in rows if not is_protected(a, prot)][:PLANS_PER_RUN]
+    addrs = plannable([a for a, _ in rows], prot)[:PLANS_PER_RUN]
     if addrs:
         _analyze(addrs)
+
+
+def plannable(addrs: Iterable[str], prot: Collection[str]) -> list[str]:
+    """The senders a plan could be applied to: a real address (not the collector's "unknown" for mail with no readable
+    From), not protected and not one of the linked accounts, which Apply refuses. Order kept."""
+    own = {mailbox(x["email"]) for x in ACC.list()}   # guard.own_set(), from the accounts this module reads
+    return [a for a in addrs if SENDER.fullmatch(a or "") and not is_protected(a, prot) and not own_address(a, own)]
 
 
 def progress(q: object = None) -> dict[str, Any]:
