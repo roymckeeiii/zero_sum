@@ -148,8 +148,9 @@ def _clean_words(ws: Iterable[object] | None) -> list[str]:
     matches whole words. Apply then refuses it, as it refuses a typed one, until it is shortened.
     DEFAULT - Roy may change (the other choice is to drop it). Past AI_WORD_MAX it is cut, still too long to apply."""
     out = [re.sub(r"\s+", " ", re.sub(r"[^\w\s'&$%!-]", " ", str(w), flags=re.U)).strip().lstrip("-").strip()
-           for w in (ws or [])][:6]
-    return [w[:AI_WORD_MAX] for w in out if re.search(r"[^\W_]", w)]   # as Apply: symbols alone ("!!!") match nothing
+           for w in (ws or [])]
+    # as Apply: symbols alone ("!!!") match nothing. The six are counted after that, so empty ones don't use up places.
+    return [w[:AI_WORD_MAX] for w in out if re.search(r"[^\W_]", w)][:6]
 
 
 AI_WORD_MAX = 5 * KEEP_WORD_MAX   # one space at most per gap (collapsed above), so a cut word still cleans past the cap
