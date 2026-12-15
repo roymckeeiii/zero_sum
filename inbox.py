@@ -191,6 +191,7 @@ def messages(q: dict[str, list[str]]) -> dict[str, Any]:
         return [(a, m) for m in held] + [(a, m["id"]) for m in d.get("messages", [])], new_token, bool(new_token)
 
     meta_errors: dict[str, str] = {}
+    retry: dict[str, list[str]] = {}   # account id -> ids whose details could not be read this time
 
     def safe_meta(p: tuple[dict[str, Any], str]) -> Item | None:
         try:
@@ -199,6 +200,7 @@ def messages(q: dict[str, list[str]]) -> dict[str, Any]:
             if " 404 " in f" {e} ":   # vanished between list and get: nothing to report
                 return None
             meta_errors.setdefault(p[0]["email"], str(e)[:200])   # e.g. the login was revoked mid-search
+            retry.setdefault(p[0]["id"], []).append(p[1])   # kept: the next Load more reads it again
             return None
     fetched = list(POOL.map(ids, accs))
     pairs = [p for lst, _, _ in fetched for p in lst]
@@ -217,6 +219,7 @@ def messages(q: dict[str, list[str]]) -> dict[str, Any]:
     ids_shown = {(it["account"], it["id"]) for it in shown}
     for (_, token, _more), a in zip(fetched, accs):
         held = [it["id"] for it in by_acc.get(a["id"], []) if (a["id"], it["id"]) not in ids_shown]
+        held += retry.get(a["id"], [])
         if held or token:
             nxt[a["id"]] = {"t": token, "b": held}
     items = shown

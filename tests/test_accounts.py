@@ -84,6 +84,24 @@ class Token(unittest.TestCase):
         self.assertEqual(self.acc.token("a1"), "ya29.fresh")       # cached: no second request
         self.assertEqual(len(self.posts), 1)
 
+    def test_an_expiry_stored_without_a_time_zone_is_read_as_utc(self):
+        # Inbox Zero keeps expires_at as UTC in a column with no time zone; on a host behind UTC an expired
+        # login used to look valid for hours, and on one ahead of UTC a valid login was refreshed early
+        saved = os.environ.get("TZ")
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", saved) if saved is not None
+                                 else os.environ.pop("TZ", None), time.tzset()))
+        for zone in ("America/Detroit", "Asia/Tokyo"):
+            os.environ["TZ"] = zone
+            time.tzset()
+            for expires_in, want in ((-1800, "ya29.fresh"), (3600, "ya29.stored")):
+                with self.subTest(zone=zone, expires_in=expires_in):
+                    self.posts.clear()
+                    self.acc.tokens.clear()
+                    self.row(expires_in)
+                    self.acc.rows[0]["expires"] = self.acc.rows[0]["expires"].replace(tzinfo=None)
+                    self.assertEqual(self.acc.token("a1"), want)
+                    self.assertEqual(len(self.posts), 1 if want == "ya29.fresh" else 0)
+
     def test_force_refreshes_even_a_valid_token(self):
         self.row(3600)
         self.assertEqual(self.acc.token("a1", force=True), "ya29.fresh")
