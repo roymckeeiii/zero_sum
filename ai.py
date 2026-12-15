@@ -234,6 +234,17 @@ def _ask(prompt: str | tuple[str, str], max_tokens: int = 500) -> Any:
         return {}
 
 
+def _first_groups(groups: list[dict[str, Any]], n: int = 4) -> list[dict[str, Any]]:
+    """At most n of the AI's valid groups, in its order. Checked first, then cut: an invalid group must not take the
+    place of a valid one. Over n, keep groups are never the ones dropped (a dropped group's mail falls to the default,
+    usually Quarantine, so a lost keep group would move mail the AI said to keep)."""
+    if len(groups) <= n:
+        return groups
+    keep = [i for i, g in enumerate(groups) if g["action"] == "keep"][:n]
+    rest = [i for i, g in enumerate(groups) if g["action"] != "keep"][:n - len(keep)]
+    return [groups[i] for i in sorted(keep + rest)]
+
+
 def make_plan(addr: str) -> dict[str, Any]:
     subjects, sampled = _subjects(addr)
     if not subjects:
@@ -241,10 +252,11 @@ def make_plan(addr: str) -> dict[str, Any]:
     ans = _ask((PLAN_PROMPT, data(f"Sender: {addr}", "Subjects:", *(f"{n} x {s}" for s, n in subjects))))
     groups: list[dict[str, Any]] = []
     raw = ans.get("groups")
-    for g in [g for g in raw if isinstance(g, dict)][:4] if isinstance(raw, list) else []:
+    for g in [g for g in raw if isinstance(g, dict)] if isinstance(raw, list) else []:
         words = _clean_words(_word_list(g.get("words")))
         if words and isinstance(g.get("action"), str) and g["action"] in GROUP_ACTIONS:
             groups.append({"label": re.sub(r"\s+", " ", pg_text(g.get("label")))[:40], "words": words, "action": g["action"]})
+    groups = _first_groups(groups)
     default = ans.get("default") if isinstance(ans.get("default"), str) and ans["default"] in GROUP_ACTIONS else "quarantine"
     mode = "ai" if ans.get("mode") == "ai" else "words"
     rule = clean_rule(ans.get("keep_rule") if isinstance(ans.get("keep_rule"), str) else "")   # not str() of a list
