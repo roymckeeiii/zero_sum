@@ -61,7 +61,7 @@ def _store(acc_id: str, ids: list[str], refill: bool = False) -> int:
             cur.executemany("INSERT INTO unified.msg (account_id, id, thread_id, ts, from_addr, from_name, domain, unread, inbox, "
                             "unsub, unsub_post, subject, snippet) VALUES (%s, %s, %s, to_timestamp(%s), %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                             "ON CONFLICT (account_id, id) DO UPDATE SET subject = EXCLUDED.subject, snippet = EXCLUDED.snippet, "
-                            "inbox = EXCLUDED.inbox", rows)
+                            "inbox = EXCLUDED.inbox, unread = EXCLUDED.unread", rows)
     if failed:  # what was fetched is kept; the run stops here so newest/oldest stay put and the next run lists these again
         raise RuntimeError(f"{len(failed)} of {len(todo)} messages could not be read ({str(failed[0])[:160]})")
     return len(rows)
