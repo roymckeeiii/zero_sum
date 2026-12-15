@@ -34,6 +34,7 @@ def _store(acc_id: str, ids: list[str], refill: bool = False) -> int:
         have = {r[0] for r in c.execute("SELECT id FROM unified.msg WHERE account_id = %s AND id = ANY(%s)",
                                         (acc_id, ids)).fetchall()}
     todo = [i for i in ids if i not in have]
+    gone: list[str] = []
     if refill:  # fetch them all again: fills subject + snippet, and sets inbox from the labels Gmail has now
         todo = list(ids)
 
@@ -43,6 +44,7 @@ def _store(acc_id: str, ids: list[str], refill: bool = False) -> int:
                               "&metadataHeaders=List-Unsubscribe-Post&metadataHeaders=Subject")
         except Exception as e:  # noqa: BLE001
             if ": 404 " in str(e):  # deleted between list and get: nothing to store
+                gone.append(mid)
                 return None
             return e  # quota, 5xx, timeout: not "gone". Reported below so the collector does not move past it.
         hs = m.get("payload", {}).get("headers", [])
@@ -62,6 +64,9 @@ def _store(acc_id: str, ids: list[str], refill: bool = False) -> int:
                             "unsub, unsub_post, subject, snippet) VALUES (%s, %s, %s, to_timestamp(%s), %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                             "ON CONFLICT (account_id, id) DO UPDATE SET subject = EXCLUDED.subject, snippet = EXCLUDED.snippet, "
                             "inbox = EXCLUDED.inbox", rows)
+        if refill and gone:   # gone from Gmail: never asked for again by the subject fill
+            c.execute("UPDATE unified.msg SET subject = '' WHERE account_id = %s AND id = ANY(%s) AND subject IS NULL",
+                      (acc_id, gone))
     if failed:  # what was fetched is kept; the run stops here so newest/oldest stay put and the next run lists these again
         raise RuntimeError(f"{len(failed)} of {len(todo)} messages could not be read ({str(failed[0])[:160]})")
     return len(rows)
