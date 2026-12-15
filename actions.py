@@ -627,9 +627,10 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
         if isinstance(it, dict) and isinstance(it.get("account"), str) and isinstance(it.get("id"), str) \
                 and re.fullmatch(r"[0-9a-f]{6,32}", it["id"]):
             chosen.setdefault(it["account"], []).append(it["id"])
-    if not (chosen or sender or d.get("all")):
+    every = d.get("all") is True   # JSON true only: the string "false" (or 1) must not act on the whole label
+    if not (chosen or sender or every):
         raise ValueError("choose messages, a sender, or all")
-    _ACTION.note = f"quarantine {act}" + (f" {sender}" if sender else " (all)" if d.get("all") else " (chosen)")
+    _ACTION.note = f"quarantine {act}" + (f" {sender}" if sender else " (all)" if every else " (chosen)")
     results: list[dict[str, Any]] = []
     lookups_start()
     accounts = ACC.list()

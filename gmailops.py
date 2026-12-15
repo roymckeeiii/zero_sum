@@ -346,7 +346,7 @@ def adopt_filters(d: dict[str, Any] | None = None) -> dict[str, Any]:
     protected key), or always with all=true. Adoption only records: it never deletes or changes a filter. Running
     it again finds nothing new."""
     d = d or {}
-    apply, every = bool(d.get("apply")), bool(d.get("all"))
+    apply, every = d.get("apply") is True, d.get("all") is True   # JSON true only: "false" is not a yes
     prot = protected_set()
     with db() as c:
         planned = {r[0] for r in c.execute("SELECT addr FROM unified.ai_plan WHERE status IN ('applied', 'partial')").fetchall()}
