@@ -238,9 +238,10 @@ def protected_list(q: object = None) -> list[dict[str, Any]]:
 
 
 def _archive_existing(acc_id: str, addr: str, keep: str | None = None) -> int:
-    n = _modify_existing(acc_id, _existing("archive", addr, keep), remove=["INBOX"], sender=addr)
+    acted: list[str] = []
+    n = _modify_existing(acc_id, _existing("archive", addr, keep), remove=["INBOX"], sender=addr, acted=acted)
     with db() as c:
-        c.execute("UPDATE unified.msg SET inbox = false WHERE account_id = %s AND from_addr = %s", (acc_id, addr))
+        c.execute("UPDATE unified.msg SET inbox = %s WHERE account_id = %s AND id = ANY(%s)", (False, acc_id, acted))
     return n
 
 
@@ -490,11 +491,12 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
                 if act in ("quarantine", "unsub_quarantine"):  # held for review on the Quarantine tab, now and in future
                     lid = label_id(a, QUARANTINE)
                     _filter(a, addr, {"addLabelIds": [lid], "removeLabelIds": ["INBOX"]}, "quarantine", keep=kq, source=act)
+                    moved: list[str] = []
                     n = _modify_existing(a, _existing(act, addr, kq), add=[lid],
-                                         remove=["INBOX"], sender=addr)  # every folder, every year
+                                         remove=["INBOX"], sender=addr, acted=moved)  # every folder, every year
                     note.append(f"filter added, {n} moved to {QUARANTINE}")
                     with db() as c:
-                        c.execute("UPDATE unified.msg SET inbox = false WHERE account_id = %s AND from_addr = %s", (a, addr))
+                        c.execute("UPDATE unified.msg SET inbox = %s WHERE account_id = %s AND id = ANY(%s)", (False, a, moved))
                 if act in ("autoarchive", "unsub_archive"):
                     _filter(a, addr, ARCHIVE_FILTER, "archive", keep=kq, source=act)
                     note.append(f"filter added, {_archive_existing(a, addr, kq)} archived")

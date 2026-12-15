@@ -546,7 +546,7 @@ def bulk_query(query: str) -> str:
 
 
 def _modify_existing(acc_id: str, query: str, add: Sequence[str] = (), remove: Sequence[str] = (), *,
-                     sender: str | Collection[str] | None) -> int:
+                     sender: str | Collection[str] | None, acted: list[str] | None = None) -> int:
     """Apply label changes to every message matching `query` (batches of 1000). Returns the count. `sender` is whose
     mail the query selects: _batch refuses a protected sender and the account's own address.
 
@@ -563,10 +563,10 @@ def _modify_existing(acc_id: str, query: str, add: Sequence[str] = (), remove: S
         inbox, archived = inbox_parts(query)
         rest = [x for x in remove if x != "INBOX"]
         with part_note(INBOX_PART):
-            n = _modify_existing(acc_id, inbox, add, remove, sender=sender)
+            n = _modify_existing(acc_id, inbox, add, remove, sender=sender, acted=acted)
         if add or rest:
             with part_note(ARCHIVED_PART):
-                n += _modify_existing(acc_id, archived, add, rest, sender=sender)
+                n += _modify_existing(acc_id, archived, add, rest, sender=sender, acted=acted)
         return n
     ids = [m["id"] for m in gmail_list(acc_id, qs(bulk_query(query)), "messages", MAX_BULK)]
     if ids and removes_mail(add, remove):
@@ -584,7 +584,7 @@ def _modify_existing(acc_id: str, query: str, add: Sequence[str] = (), remove: S
                     w = who.get(i)
                     held["protected" if w and (own_address(w, own) or is_protected(w, prot)) else "other"] += 1
         ids = mine
-    n = _batch(acc_id, ids, add, remove, sender=sender)
+    n = _batch(acc_id, ids, add, remove, sender=sender, acted=acted)
     held = getattr(_ACTION, "held", None)
     if held is not None:
         held["done"] += n
