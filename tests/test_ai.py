@@ -255,6 +255,15 @@ class SortResume(unittest.TestCase):
             cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
         self.assertIn("status = 'active', retries = 0", self.db.said("UPDATE unified.ai_sort SET")[-1][0])
 
+    def test_a_pass_replaced_by_a_new_rule_leaves_the_new_pass_status_alone(self):
+        # the plan was re-applied with a new rule while this pass ran: the row changed and a newer pass took over
+        self.db.on("FROM unified.ai_sort WHERE addr", [("keep news and receipts", "delete")])
+        old, new = object(), object()
+        cleanup._SORT_RUNS["deals@shop.com"] = new
+        self.addCleanup(cleanup._SORT_RUNS.pop, "deals@shop.com", None)
+        cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete", old)
+        self.assertEqual([s for s, _ in self.db.said("UPDATE unified.ai_sort SET status = %s")], [])
+
     def test_the_local_history_lookup_is_scoped_to_the_account(self):
         self.db.on("FROM unified.ai_sort WHERE addr", [("r", "keep")])
         with Patched(ai, classify=lambda rule, items: [True] * len(items)):
