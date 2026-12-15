@@ -371,6 +371,7 @@ function askDialog(a, s, ai) {
   };
   $("#dlg-keep").oninput = () => { preview(); clearTimeout(countT); countT = setTimeout(count, 700); };
   count();
+  d.returnValue = "";   // Escape closes without setting it: a stale "ok" from the last dialog would run this action
   d.showModal();
   return new Promise((res) => {
     d.onclose = () => res(d.returnValue === "ok" ? { keep: $("#dlg-keep").value.split(",").map((x) => x.trim()).filter(Boolean) } : null);
@@ -508,6 +509,7 @@ $("#c-prot").onclick = async (e) => {
 $("#c-protect-many").onclick = async () => {
   const d = $("#dlg-protect");
   $("#dlg-protect-text").value = "";
+  d.returnValue = "";   // as in askDialog: Escape must not reuse the last "ok"
   d.showModal();
   const ok = await new Promise((res) => { d.onclose = () => res(d.returnValue === "ok"); });
   const text = $("#dlg-protect-text").value;
