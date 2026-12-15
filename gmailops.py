@@ -860,6 +860,15 @@ def _batch(acc_id: str, ids: Iterable[str], add: Collection[str] = (), remove: C
 QUARANTINE = os.environ.get("QUARANTINE_LABEL", "Quarantine")
 
 
+def label_q(name: str) -> str:
+    """A label's name as a Gmail search term (label:...): Gmail writes spaces and the / of a nested label as hyphens.
+    Unquoted, "-label:Mail Quarantine" excluded a label "Mail" and required the word "Quarantine" instead."""
+    return re.sub(r"[\s/]+", "-", name.strip())
+
+
+QUARANTINE_Q = label_q(QUARANTINE)   # for searches; QUARANTINE stays the label's name (label_id, notes)
+
+
 def sender_recent(q: dict[str, list[str]]) -> dict[str, Any]:
     """The newest N emails from a sender across every account and folder (Trash and Spam excluded), for previews."""
     addr = sender_addr(q.get("addr", [""])[0])

@@ -162,5 +162,26 @@ class Preview(World):
         self.assertIs(app.POST["/api/sender/preview"], cleanup.preview)   # the facade hands out the real function
 
 
+class QuarantineSearch(unittest.TestCase):
+    """A Quarantine label with a space or a / (QUARANTINE_LABEL) is searched in Gmail's hyphen form."""
+
+    def test_label_search_form(self):
+        import gmailops
+        self.assertEqual(gmailops.label_q("Quarantine"), "Quarantine")
+        self.assertEqual(gmailops.label_q("Mail Quarantine"), "Mail-Quarantine")
+        self.assertEqual(gmailops.label_q("Zero Sum/Held  mail"), "Zero-Sum-Held-mail")
+
+    def test_every_search_uses_it(self):
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = ("import actions, aisort, inspect; "
+                "print(actions.EXISTING['quarantine']); print(actions.PLAN_EXISTING['quarantine']); "
+                "print('-label:{QUARANTINE}' in inspect.getsource(aisort))")
+        env = dict(os.environ, QUARANTINE_LABEL="Mail Quarantine")
+        out = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True,
+                             check=True).stdout.splitlines()
+        self.assertEqual(out, ["-in:trash -in:spam -label:Mail-Quarantine"] * 2 + ["False"])
+
+
 if __name__ == "__main__":
     unittest.main()
