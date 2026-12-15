@@ -94,6 +94,13 @@ class KeepWords(unittest.TestCase):
             cleanup.keep_query(["   ", "()"])
         self.assertNotIn(")", cleanup.keep_query(["a) OR from:(x"])[len("subject:("):-1])  # no query injection
 
+    def test_a_keep_word_of_symbols_only_is_refused(self):
+        # "!!!" cleans to itself but has nothing for subject:() to match, so the mail it meant to keep would get the action
+        for w in ("!!!", "$$$", "%", "&", "'", "- !"):
+            with self.assertRaises(ValueError, msg=w):
+                cleanup.keep_query([w])
+        self.assertEqual(cleanup.keep_query(["50%", "$5", "o'brien"]), "subject:(50% OR $5 OR o'brien)")
+
 
 class AiSort(unittest.TestCase):
     def test_labels_for_actions(self):
