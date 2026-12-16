@@ -607,6 +607,12 @@ class Removed(World):
         cleanup.quarantine_action({"action": "release", "sender": S})
         self.assertEqual(self.deleted(), ["F3"])
 
+    def test_releasing_a_sender_with_nothing_held_still_removes_its_quarantine_filter(self):
+        # its mail in this account was already deleted or released: the filter must not keep quarantining new mail
+        r = cleanup.quarantine_action({"action": "release", "sender": S})
+        self.assertEqual(self.deleted(), ["F3"])
+        self.assertIn("quarantine filter removed", r["results"][0]["note"])
+
 
 class SenderAccounts(World):
     """A sender action reaches every linked account that knows the sender locally: its collected history
@@ -719,6 +725,30 @@ class ProtectedList(unittest.TestCase):
             self.assertEqual(actions.protected_list(), [{"key": "@shop.com", "at": "2026-12-01T09:30:00+00:00"},
                                                         {"key": "boss@x.com", "at": "2026-12-01T09:30:00+00:00"}])
         self.assertIn("ORDER BY key", db.sql[0][0])
+
+
+
+class UnsubscribeWithoutALink(World):
+    """No unsubscribe link anywhere: the sender is not recorded as unsubscribed, which would hide it on Cleanup
+    and count it in the unsubscribed total."""
+
+    def statuses(self):
+        return [p[2] for s, p in self.db.said('INSERT INTO "Newsletter"')]
+
+    def test_plain_unsubscribe_records_nothing(self):
+        r = cleanup.sender_action({"addr": S, "action": "unsubscribe"})
+        self.assertTrue(all("no unsubscribe link" in x["note"] for x in r["results"]), r)
+        self.assertEqual(self.statuses(), [])
+
+    def test_unsubscribe_and_archive_records_what_it_did(self):
+        cleanup.sender_action({"addr": S, "action": "unsub_archive"})
+        self.assertEqual(self.statuses(), ["AUTO_ARCHIVED", "AUTO_ARCHIVED"])
+
+    def test_a_stored_link_still_counts_as_unsubscribed(self):
+        self.db.on("DISTINCT ON (account_id)", [("acc1", "https://news.shop.com/u", False)])
+        r = cleanup.sender_action({"addr": S, "action": "unsubscribe"})
+        self.assertEqual(self.statuses(), ["UNSUBSCRIBED"])
+        self.assertEqual([m["email"] for m in r["manual"]], ["me@x.com"])
 
 
 if __name__ == "__main__":

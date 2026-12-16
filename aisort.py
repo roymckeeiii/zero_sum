@@ -70,12 +70,14 @@ def _ai_sort_ids(addr: str, rule: str, action: str, pairs: list[Pair], token: ob
     rk = rule_key(rule, action)
     for i in range(0, len(pairs), 40):
         chunk = pairs[i:i + 40]
+        # A newer pass first: a re-applied rule also changes the row, and only this message keeps the old pass from
+        # writing its error over the status the newer pass owns (_ai_sort_existing)
+        if token is not None and _SORT_RUNS.get(addr) is not token:
+            raise RuntimeError("stopped: a newer pass took over")
         with db() as c:  # "Stop AI sort", a new rule or Protect takes effect before the next batch, not after the pass
             row = c.execute("SELECT rule, action FROM unified.ai_sort WHERE addr = %s", (addr,)).fetchone()
         if not row or tuple(row) != (rule, action):
             raise RuntimeError("stopped: the AI sort was removed or changed")
-        if token is not None and _SORT_RUNS.get(addr) is not token:
-            raise RuntimeError("stopped: a newer pass took over")
         if action != "keep" and is_protected(addr):
             raise PermissionError(f"{addr} is protected: AI sort paused")
         n_chunk = len(chunk)
@@ -143,6 +145,8 @@ def _ai_sort_existing(addr: str, rule: str, action: str, token: object | None = 
         for a in ACC.list():   # the inbox and the rest apart: Undo puts back in the inbox only what was in it
             q = f"{frm(addr)} -in:trash -in:spam {SKIP}" + (f" -label:{QUARANTINE_Q}" if action == "quarantine" else "")
             pairs += [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{q} in:inbox"), "messages", MAX_BULK)]
+            if action == "archive":   # archiving changes nothing on mail already out of the inbox: not worth AI calls
+                continue
             out = [m["id"] for m in gmail_list(a["id"], qs(f"{q} -in:inbox"), "messages", MAX_BULK)]
             pairs += [(a, i) for i in out]
             archived |= {(a["id"], i) for i in out}
