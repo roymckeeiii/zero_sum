@@ -268,6 +268,7 @@ class FakeDb:
         return self
 
     def executemany(self, sql, rows):
+        self.sql = sql
         self.rows += list(rows)
 
 
@@ -337,6 +338,15 @@ class Collector(unittest.TestCase):
     def test_a_deleted_message_is_skipped(self):
         n, fake = self.run_store({"m1": self.MSG, "gone": RuntimeError("Gmail GET /messages/gone: 404 Not Found")})
         self.assertEqual((n, len(fake.rows)), (1, 1))
+
+    def test_a_refilled_message_takes_gmails_read_state(self):
+        # A message stored unread and read since in Gmail: refilling it (backfill, older than the 30-day refresh)
+        # has to update unread too, or the sender list and analytics keep counting it as unread.
+        read = dict(self.MSG, labelIds=["INBOX"])
+        _n, fake = self.run_store({"m1": read})
+        update = fake.sql.split("DO UPDATE SET", 1)[1]
+        for col in ("subject", "snippet", "inbox", "unread"):
+            self.assertIn(f"{col} = EXCLUDED.{col}", update)
 
     def test_a_quota_error_is_not_treated_as_deleted(self):
         # The fetched message is still stored, but the run fails, so the collector's newest/oldest marks stay where

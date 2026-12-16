@@ -346,7 +346,7 @@ def adopt_filters(d: dict[str, Any] | None = None) -> dict[str, Any]:
     protected key), or always with all=true. Adoption only records: it never deletes or changes a filter. Running
     it again finds nothing new."""
     d = d or {}
-    apply, every = bool(d.get("apply")), bool(d.get("all"))
+    apply, every = d.get("apply") is True, d.get("all") is True   # JSON true only: "false" is not a yes
     prot = protected_set()
     with db() as c:
         planned = {r[0] for r in c.execute("SELECT addr FROM unified.ai_plan WHERE status IN ('applied', 'partial')").fetchall()}
@@ -858,6 +858,15 @@ def _batch(acc_id: str, ids: Iterable[str], add: Collection[str] = (), remove: C
 
 
 QUARANTINE = os.environ.get("QUARANTINE_LABEL", "Quarantine")
+
+
+def label_q(name: str) -> str:
+    """A label's name as a Gmail search term (label:...): Gmail writes spaces and the / of a nested label as hyphens.
+    Unquoted, "-label:Mail Quarantine" excluded a label "Mail" and required the word "Quarantine" instead."""
+    return re.sub(r"[\s/]+", "-", name.strip())
+
+
+QUARANTINE_Q = label_q(QUARANTINE)   # for searches; QUARANTINE stays the label's name (label_id, notes)
 
 
 def sender_recent(q: dict[str, list[str]]) -> dict[str, Any]:

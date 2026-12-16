@@ -689,6 +689,11 @@ class Adoption(World):
         rep = cleanup.adopt_filters({"apply": True})["accounts"][0]
         self.assertEqual((rep["recorded"], rep["adopted"], len(self.db.filters)), (3, 0, 3))
 
+    def test_apply_and_all_must_be_json_true(self):
+        rep = cleanup.adopt_filters({"apply": "false", "all": "false"})["accounts"][0]
+        self.assertEqual((rep["adopted"], self.db.filters), (0, []))
+        self.assertEqual({c["id"]: c["adopt"] for c in rep["candidates"]}["A3"], False)   # "all": "false" is not all
+
     def test_all_also_takes_exact_shapes_without_evidence_but_never_another_shape(self):
         cleanup.adopt_filters({"apply": True, "all": True})
         self.assertEqual(sorted(f[1] for f in self.db.filters), ["A2", "A3", "A4", "H1"])

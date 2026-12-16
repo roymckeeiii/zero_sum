@@ -10,7 +10,7 @@ import psycopg
 import ai
 from collector import SKIP, qs
 from core import ACC, db, env_number, gmail_list, label_id, log
-from gmailops import (ARCHIVED_PART, INBOX_PART, MAX_BULK, QUARANTINE, _ACTION, _batch, part_note, sender_recent,
+from gmailops import (ARCHIVED_PART, INBOX_PART, MAX_BULK, QUARANTINE, QUARANTINE_Q, _ACTION, _batch, part_note, sender_recent,
                       senders_of)
 from guard import frm, is_protected, own_address, sender_addr, sender_matches
 from inbox import meta
@@ -141,7 +141,7 @@ def _ai_sort_existing(addr: str, rule: str, action: str, token: object | None = 
         pairs: list[Pair] = []
         archived: set[tuple[str, str]] = set()
         for a in ACC.list():   # the inbox and the rest apart: Undo puts back in the inbox only what was in it
-            q = f"{frm(addr)} -in:trash -in:spam {SKIP}" + (f" -label:{QUARANTINE}" if action == "quarantine" else "")
+            q = f"{frm(addr)} -in:trash -in:spam {SKIP}" + (f" -label:{QUARANTINE_Q}" if action == "quarantine" else "")
             pairs += [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{q} in:inbox"), "messages", MAX_BULK)]
             out = [m["id"] for m in gmail_list(a["id"], qs(f"{q} -in:inbox"), "messages", MAX_BULK)]
             pairs += [(a, i) for i in out]

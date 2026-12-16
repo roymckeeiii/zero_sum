@@ -733,6 +733,12 @@ class Quarantine(World):
         self.assertEqual({g["addr"]: g["actionable"] for g in d["senders"]},
                          {JUNK: True, "": False, '"odd local"@x.com': False})
 
+    def test_all_must_be_json_true_not_a_truthy_string(self):
+        for bad in ("false", "0", 1, "yes"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                cleanup.quarantine_action({"action": "delete", "all": bad})
+        self.assertEqual(self.g.changes("batchModify"), [])
+
     def test_archive_and_release_still_work_for_everything(self):
         cleanup.quarantine_action({"action": "release", "all": True})
         self.assertEqual([len(c[3]["ids"]) for c in self.g.changes("batchModify")], [5])

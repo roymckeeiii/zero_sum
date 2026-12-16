@@ -10,7 +10,7 @@ import ai
 from aisort import start_ai_sort, stop_automation
 from collector import BACKFILL_DAYS, collect_status, qs
 from core import ACC, POOL, db, env_number, gmail, gmail_list, label_id, log, new_id
-from gmailops import (ARCHIVE_FILTER, AUTOMATION_KINDS, BUSY_NOTE, FOREIGN_NOTE, MAX_BULK, NEVER_SPAM_FILTER, QUARANTINE,
+from gmailops import (ARCHIVE_FILTER, AUTOMATION_KINDS, BUSY_NOTE, FOREIGN_NOTE, MAX_BULK, NEVER_SPAM_FILTER, QUARANTINE, QUARANTINE_Q,
                       STAR_FILTER, TRASH_FILTER, _ACTION, SenderBusy, _batch, _filter, _modify_existing, _sender_lock,
                       bulk_query, foreign_filters, held_note, held_start, inbox_parts, lookup_budget, lookups_account,
                       lookups_end, lookups_start, part_note, quarantine_archived, quarantine_left, remove_app_filters,
@@ -341,7 +341,7 @@ FILTERING = {"unsub_delete", "quarantine", "unsub_quarantine", "autoarchive", "u
 # Which existing mail each sender action changes, as a Gmail search after `from:"sender"`. One table for the action
 # and for its preview (preview()), so the confirmation dialog counts exactly what the action will touch.
 EXISTING = {"unsub_delete": "-in:trash", "delete": "-in:trash", "block": "-in:trash",
-            "quarantine": f"-in:trash -in:spam -label:{QUARANTINE}", "unsub_quarantine": f"-in:trash -in:spam -label:{QUARANTINE}",
+            "quarantine": f"-in:trash -in:spam -label:{QUARANTINE_Q}", "unsub_quarantine": f"-in:trash -in:spam -label:{QUARANTINE_Q}",
             "autoarchive": "in:inbox", "unsub_archive": "in:inbox", "archive": "in:inbox",
             "spam": "-in:spam -in:trash", "star": "in:inbox -is:starred", "unstar": "is:starred"}
 
@@ -627,9 +627,10 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
         if isinstance(it, dict) and isinstance(it.get("account"), str) and isinstance(it.get("id"), str) \
                 and re.fullmatch(r"[0-9a-f]{6,32}", it["id"]):
             chosen.setdefault(it["account"], []).append(it["id"])
-    if not (chosen or sender or d.get("all")):
+    every = d.get("all") is True   # JSON true only: the string "false" (or 1) must not act on the whole label
+    if not (chosen or sender or every):
         raise ValueError("choose messages, a sender, or all")
-    _ACTION.note = f"quarantine {act}" + (f" {sender}" if sender else " (all)" if d.get("all") else " (chosen)")
+    _ACTION.note = f"quarantine {act}" + (f" {sender}" if sender else " (all)" if every else " (chosen)")
     results: list[dict[str, Any]] = []
     lookups_start()
     accounts = ACC.list()
@@ -747,7 +748,7 @@ def _plan_action(acc_id: str, addr: str, action: str, crit_extra: dict[str, str]
 
 
 PLAN_EXISTING = {"keep": "-is:starred -in:trash -in:spam", "archive": "in:inbox",
-                 "quarantine": f"-in:trash -in:spam -label:{QUARANTINE}", "delete": "-in:trash"}
+                 "quarantine": f"-in:trash -in:spam -label:{QUARANTINE_Q}", "delete": "-in:trash"}
 
 
 def plan_query(addr: str, action: str, query_extra: str) -> str:
