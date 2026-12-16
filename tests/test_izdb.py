@@ -290,8 +290,29 @@ class UpstreamCheck(unittest.TestCase):
     def test_it_watches_exactly_the_contract(self):
         with Patched(self.cu, raw=lambda tag, path: SCHEMA_OLD if path.endswith("schema.prisma") else ""):
             items = self.cu.watched("v1")
-        self.assertEqual({k.split(" ")[1] for k in items if k.startswith("model ")}, set(izdb.TABLES))
+        self.assertEqual({k.split(" ")[1] for k in items if k.startswith("model ")},
+                         set(izdb.TABLES) | set(izdb.OWNER_SCOPE))
         self.assertEqual({k.split(" ")[1] for k in items if k.startswith("enum ")}, set(izdb.ENUMS))
+
+    def test_owner_scope_columns_are_watched(self):
+        schema = SCHEMA_OLD + """
+model EmailAccount {
+  id        String @id
+  email     String
+  name      String?
+  accountId String
+  userId    String
+}
+
+model User {
+  id    String @id
+  email String @unique
+}
+"""
+        with Patched(self.cu, raw=lambda tag, path: schema if path.endswith("schema.prisma") else ""):
+            items = self.cu.watched("v1")
+        self.assertIn("userId String", items["model EmailAccount (columns Zero Sum uses)"])
+        self.assertEqual(items["model User (columns Zero Sum uses)"], "id String @id\nemail String @unique")
 
 
 if __name__ == "__main__":
