@@ -67,6 +67,53 @@ class Search(unittest.TestCase):
         inbox.gmail = fake
         return inbox.messages({k: [str(v)] for k, v in params.items()})
 
+    def test_a_failed_load_more_keeps_the_accounts_place(self):
+        # one failed list call used to drop the account's page token: the rest of its mail could never be paged to
+        rows = {acc: [(f"{acc.lower()}{k:02d}", 1000 - k, ["INBOX"]) for k in range(30)] for acc in ("A", "B")}
+        fake = FakeGmail(rows)
+        broken = {"once": True}
+
+        def flaky(acc, path, *a, **k):
+            if broken["once"] and acc == "A" and path.startswith("/messages?") and "pageToken=" in path:
+                broken["once"] = False
+                raise RuntimeError("Gmail GET /messages: 503 backend error")
+            return fake(acc, path, *a, **k)
+        d = self.run_search(fake, scope="inbox", limit=10)
+        seen = {i["id"] for i in d["items"]}
+        inbox.gmail = flaky
+        nxt, errors = d["next"], []
+        while nxt:
+            d = inbox.messages({"scope": ["inbox"], "limit": ["10"], "page": [nxt]})
+            seen |= {i["id"] for i in d["items"]}
+            errors += d["errors"]
+            nxt = d["next"]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(sum(1 for i in seen if i.startswith("a")), 30)
+        self.assertEqual(sum(1 for i in seen if i.startswith("b")), 30)
+
+    def test_a_message_whose_details_fail_once_is_shown_on_load_more(self):
+        # a one-off failure reading one message's details used to drop that message from every later page
+        rows = {acc: [(f"{acc.lower()}{k:02d}", 1000 - k, ["INBOX"]) for k in range(30)] for acc in ("A", "B")}
+        fake = FakeGmail(rows)
+        broken = {"once": True}
+
+        def flaky(acc, path, *a, **k):
+            if broken["once"] and path.startswith("/messages/b03"):
+                broken["once"] = False
+                raise RuntimeError("Gmail GET /messages/b03: 503 backend error")
+            return fake(acc, path, *a, **k)
+        d = self.run_search(flaky, scope="inbox", limit=10)
+        seen, errors, nxt = [i["id"] for i in d["items"]], list(d["errors"]), d["next"]
+        while nxt:
+            d = inbox.messages({"scope": ["inbox"], "limit": ["10"], "page": [nxt]})
+            seen += [i["id"] for i in d["items"]]
+            errors += d["errors"]
+            nxt = d["next"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("b03", seen)
+        self.assertEqual(len(seen), 60)
+        self.assertEqual(len(set(seen)), 60)
+
     def test_sent_in_one_account_and_archived_in_another_both_found_in_date_order(self):
         fake = FakeGmail({"A": [("a1", 300, ["SENT"]), ("a0", 100, ["INBOX"])],
                           "B": [("b1", 200, ["Label_1"]), ("b0", 50, ["INBOX"])]})

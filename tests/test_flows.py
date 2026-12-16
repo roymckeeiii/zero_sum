@@ -297,8 +297,8 @@ class Tables(Db):
                 self.sorts[p[2]]["kept"] += p[1]
             return []
         if s.startswith("UPDATE unified.ai_sort SET status = 'active'"):
-            if p[0] in self.sorts:
-                self.sorts[p[0]]["status"] = "active"
+            if p[-1] in self.sorts:
+                self.sorts[p[-1]]["status"] = "active"
             return []
         if s.startswith("UPDATE unified.ai_sort SET status = %s"):
             if p[1] in self.sorts:
@@ -617,6 +617,41 @@ class WordPlanApplyUndo(Flow):
         for u in self.ok("GET", "/api/undo")["actions"]:
             self.ok("POST", "/api/undo", {"id": u["id"]})
         self.assertEqual({(a, i): self.g.where(a, i) for a in self.g.box for i in self.g.box[a]}, before)
+
+
+class KeepWordsLocalInbox(Flow):
+    """Archive, auto-archive and Quarantine with keep words: mail a keep word holds in the Gmail inbox stays in the
+    inbox in the local history too (it used to be marked out of the inbox with all the sender's other mail)."""
+
+    def test_kept_mail_stays_in_the_local_inbox(self):
+        for act in ("archive", "autoarchive", "quarantine"):
+            with self.subTest(act=act):
+                self.setUp()
+                actions.sender_action({"addr": SHOP, "action": act, "keep": ["order"]})
+                self.assertIn("INBOX", self.g.where("acc1", "a00002"))          # the order mail is kept in Gmail
+                self.assertTrue(self.db.msg[("acc1", "a00002")]["inbox"])       # and in the local history
+                self.assertNotIn("INBOX", self.g.where("acc1", "a00001"))
+                self.assertFalse(self.db.msg[("acc1", "a00001")]["inbox"])
+                self.assertFalse(self.db.msg[("acc2", "b00001")]["inbox"])
+
+    def test_trash_and_spam_with_keep_words_mark_the_moved_mail_out_of_the_local_inbox(self):
+        """Delete, Block, Unsubscribe & delete and Spam with keep words keep the sender's local history (some of it
+        stays), but the mail they moved was left marked "in inbox" there."""
+        for act, label in (("delete", "TRASH"), ("block", "TRASH"), ("unsub_delete", "TRASH"), ("spam", "SPAM")):
+            with self.subTest(act=act):
+                self.setUp()
+                actions.sender_action({"addr": SHOP, "action": act, "keep": ["order"]})
+                self.assertIn(label, self.g.where("acc1", "a00001"))
+                self.assertFalse(self.db.msg[("acc1", "a00001")]["inbox"])
+                self.assertIn("INBOX", self.g.where("acc1", "a00002"))          # kept by the keep word
+                self.assertTrue(self.db.msg[("acc1", "a00002")]["inbox"])
+
+    def test_a_word_plan_marks_the_mail_it_moved_out_of_the_local_inbox(self):
+        plan = {"addr": SHOP, "groups": [{"label": "Orders", "words": ["order"], "action": "keep"}],
+                "default": "quarantine"}
+        self.ok("POST", "/api/ai/apply", plan)
+        self.assertTrue(self.db.msg[("acc1", "a00002")]["inbox"])               # starred, still in the inbox
+        self.assertFalse(self.db.msg[("acc1", "a00001")]["inbox"])
 
 
 class QuarantineTab(Flow):

@@ -42,7 +42,7 @@ def overview(q: dict[str, list[str]]) -> dict[str, Any]:
             (days, ids)).fetchall()
         rules = c.execute(
             'SELECT coalesce(r.name, \'(deleted rule)\'), er."emailAccountId", count(*) FROM "ExecutedRule" er '
-            'LEFT JOIN "Rule" r ON r.id = er."ruleId" WHERE er."createdAt" > now() - make_interval(days => %s) '
+            'LEFT JOIN "Rule" r ON r.id = er."ruleId" WHERE er."createdAt" > (now() AT TIME ZONE \'UTC\') - make_interval(days => %s) '
             "AND er.status::text = 'APPLIED' AND er.\"emailAccountId\" = ANY(%s) GROUP BY 1, 2", (days, ids)).fetchall()
         cleanup = c.execute('SELECT status::text, "emailAccountId", count(*) FROM "Newsletter" '
                             "WHERE status IS NOT NULL AND \"emailAccountId\" = ANY(%s) GROUP BY 1, 2", (ids,)).fetchall()

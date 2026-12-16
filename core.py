@@ -5,7 +5,7 @@ AES-256-GCM, key = scrypt(EMAIL_ENCRYPT_SECRET, EMAIL_ENCRYPT_SALT, 32) with Nod
 stored as hex IV(16) + tag(16) + ciphertext. Refreshed access tokens are kept in memory only: this app never writes
 the Account table, so it cannot break Inbox Zero's own logins.
 """
-import hashlib, json, os, random, re, secrets, string, threading, time, urllib.error, urllib.parse, urllib.request
+import datetime, hashlib, json, os, random, re, secrets, string, threading, time, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from types import TracebackType
 from collections.abc import Callable
@@ -268,10 +268,13 @@ class Accounts:
             return tok
         if tok and exp > time.time() + 60 and not force:
             return tok
-        if not force and r["expires"] and r["expires"].timestamp() > time.time() + 120:
+        exp_at = r["expires"]
+        if exp_at is not None and exp_at.tzinfo is None:   # Inbox Zero keeps expires_at as UTC with no time zone
+            exp_at = exp_at.replace(tzinfo=datetime.timezone.utc)
+        if not force and exp_at and exp_at.timestamp() > time.time() + 120:
             tok = decrypt(r["access"])
             if tok:
-                self.tokens[account_id] = (tok, r["expires"].timestamp())
+                self.tokens[account_id] = (tok, exp_at.timestamp())
                 return tok
         refresh = decrypt(r["refresh"])
         if not refresh:

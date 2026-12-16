@@ -1,7 +1,7 @@
 """AI sort: a sender's mail judged email by email against a plain-English rule (ai.classify), for the existing mail in
 a background pass and for new mail every collector run. One pass per sender; a pass stopped by a restart, the daily
 AI limit or a busy provider is picked up again (resume_ai_sorts). State lives in unified.ai_sort."""
-import hashlib, re, threading, urllib.error
+import hashlib, re, threading, time, urllib.error
 from collections.abc import Collection
 from typing import Any
 
@@ -140,6 +140,7 @@ def _ai_sort_ids(addr: str, rule: str, action: str, pairs: list[Pair], token: ob
 def _ai_sort_existing(addr: str, rule: str, action: str, token: object | None = None) -> None:
     _ACTION.note = f"AI sort {addr}"
     try:
+        listed = time.time()   # mail arriving from here on is the new-mail run's (ai_sort_new looks back from last_ts)
         pairs: list[Pair] = []
         archived: set[tuple[str, str]] = set()
         for a in ACC.list():   # the inbox and the rest apart: Undo puts back in the inbox only what was in it
@@ -155,8 +156,8 @@ def _ai_sort_existing(addr: str, rule: str, action: str, token: object | None = 
                       (len(pairs), addr))
         kept = _ai_sort_ids(addr, rule, action, pairs, token, archived)
         with db() as c:
-            c.execute("UPDATE unified.ai_sort SET status = 'active', retries = 0, last_ts = now(), updated_at = now() "
-                      "WHERE addr = %s", (addr,))
+            c.execute("UPDATE unified.ai_sort SET status = 'active', retries = 0, last_ts = to_timestamp(%s), "
+                      "updated_at = now() WHERE addr = %s", (listed, addr))
         log("ai-sort", f"{addr}: sorted {len(pairs)} existing, kept {kept}, rest {action}")
     except Exception as e:  # noqa: BLE001
         if "a newer pass took over" not in str(e):   # the newer pass owns the row's status now
