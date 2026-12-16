@@ -149,6 +149,17 @@ def list_field(value: object, what: str) -> list[Any]:
     return list(value)
 
 
+def flag(d: dict[str, Any], name: str) -> bool:
+    """A request's on/off field: JSON true or false (missing or null = false). Anything else ("false", "0", 1) is
+    refused (ValueError, 400) rather than read by truthiness, where the text "false" would mean yes."""
+    v = d.get(name)
+    if v is None:
+        return False
+    if v is True or v is False:
+        return v
+    raise ValueError(f"bad {name}: expected true or false")
+
+
 def keep_query(words: Iterable[Any] | None) -> str | None:
     """Gmail search for 'subject contains any of these words/phrases', or None. Input is cleaned, not trusted: a list
     of words (text or whole numbers). A word that cleans to nothing (only symbols or emoji) is refused, not dropped."""

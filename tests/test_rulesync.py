@@ -639,6 +639,18 @@ class Outbound(World):
             rulesync.set_include({"rule": "nope", "account": "acc2", "include": True})        # not a master rule
         self.assertFalse(self.db.said("unified.rule_include"))
 
+    def test_include_and_outbound_must_be_json_true_or_false(self):
+        # the text "false" used to read as yes: it ticked the account and could allow forwarding
+        for d in ({"rule": "m1", "account": "acc2", "include": "false"},
+                  {"rule": "m1", "account": "acc2", "include": 1},
+                  {"rule": "m1", "account": "acc2", "include": True, "outbound": "false",
+                   "destinations": self.dest_key("m1")},
+                  {"rule": "m1", "account": "acc2", "include": True, "outbound": "0",
+                   "destinations": self.dest_key("m1")}):
+            with self.assertRaises(ValueError, msg=d):
+                rulesync.set_include(d)
+        self.assertFalse(self.db.said("unified.rule_include"))
+
     def test_the_rules_tab_shows_where_each_rule_sends(self):
         self.outbound = {("m1", "acc3")}
         self.db.on("FROM unified.log", [])

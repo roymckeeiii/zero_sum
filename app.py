@@ -23,7 +23,7 @@ from typing import Any, TypeVar
 
 import access, actions, ai, aisort, analytics, collector, core, gmailops, inbox, izdb, rulesync
 from core import init_schema, log, set_setting
-from guard import list_field
+from guard import flag, list_field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ALLOWED = {e.strip().lower() for e in os.environ.get("ALLOWED_EMAILS", "").split(",") if e.strip()}
@@ -74,7 +74,7 @@ GET: dict[str, Callable[[dict[str, list[str]]], object]] = {
 
 
 def _auto(d: dict[str, Any]) -> dict[str, bool]:
-    set_setting("rules_auto", "1" if d.get("on") else "0")
+    set_setting("rules_auto", "1" if flag(d, "on") else "0")
     return {"ok": True}
 
 

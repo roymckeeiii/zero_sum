@@ -392,6 +392,20 @@ def _closed(s):
         s.setblocking(True)
 
 
+class Switches(unittest.TestCase):
+    def test_automatic_rule_sync_takes_only_json_true_or_false(self):
+        stored = {}
+        with Patched(app, set_setting=stored.__setitem__):
+            for on in ("false", "0", 1):
+                with self.assertRaises(ValueError, msg=on):
+                    app._auto({"on": on})
+            self.assertEqual(stored, {})                      # the text "false" used to switch it on
+            app._auto({"on": True})
+            self.assertEqual(stored, {"rules_auto": "1"})
+            app._auto({"on": False})
+        self.assertEqual(stored, {"rules_auto": "0"})
+
+
 class Startup(unittest.TestCase):
     def test_it_refuses_to_start_without_verified_sign_in(self):
         with Patched(access, ENABLED=False), Patched(app, HEADER_TRUST=False):

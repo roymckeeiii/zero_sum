@@ -41,6 +41,7 @@ from collections.abc import Collection
 from typing import Any
 
 from core import ACC, MASTER, db, env_number, label_id, labels, log, new_id, record_id, setting
+from guard import flag
 from izdb import ACTION_FIELDS, ENUM, RULE_FIELDS, has_column  # the upstream columns this copies: declared in izdb.py
 
 MASTER_HINT = bool(MASTER)
@@ -210,22 +211,23 @@ def set_include(d: dict[str, Any]) -> dict[str, bool]:
         raise ValueError("choose a rule and an account")
     if account not in {a["id"] for a in ACC.list() if not a.get("master")}:
         raise ValueError("not a linked account other than the master")
-    if d.get("include") and d.get("outbound"):
+    include, outbound = flag(d, "include"), flag(d, "outbound")   # JSON true/false only: "false" is refused
+    if include and outbound:
         if not isinstance(d.get("destinations"), str):
             raise ValueError("allowing a rule to send needs the destinations it was shown for: reload and check again")
         key = _current_dest_key(rule)
         if d["destinations"] != key:
             raise ValueError("where this rule sends has changed since the page was loaded: reload and check again")
-    elif d.get("include"):
+    elif include:
         _current_dest_key(rule)   # a master rule (raises when it is not)
     with db() as c:
-        if d.get("include") and "outbound" in d:
-            ok = bool(d["outbound"])
+        if include and "outbound" in d:
+            ok = outbound
             c.execute("INSERT INTO unified.rule_include (master_rule_id, account_id, outbound, outbound_key) "
                       "VALUES (%s, %s, %s, %s) ON CONFLICT (master_rule_id, account_id) DO UPDATE SET outbound = "
                       "EXCLUDED.outbound, outbound_key = EXCLUDED.outbound_key",
                       (rule, account, ok, key if ok else None))
-        elif d.get("include"):
+        elif include:
             c.execute("INSERT INTO unified.rule_include (master_rule_id, account_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                       (rule, account))
         else:
