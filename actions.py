@@ -468,6 +468,7 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
             # the old filters go and the new ones come as one step: another action on this sender waits
             with _sender_lock(a, addr):
                 note: list[str] = []
+                no_link = False   # an unsubscribe with no link to use: the sender is not recorded as unsubscribed
                 if act in FILTERING:  # a new action replaces the sender's earlier filters, it does not stack on them
                     remove_app_filters(a, addr)
                 if act in UNSUB:  # the unsubscribe part; what happens to their mail follows below
@@ -478,6 +479,7 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
                         manual.append({"email": em, "url": u})
                         note.append("open the link to finish unsubscribing")
                     else:
+                        no_link = True
                         note.append("no unsubscribe link" + ("" if act != "unsubscribe" else ": use Block or Quarantine"))
                 if act == "unsub_delete":  # and clear it out: Trash now, future mail straight to Trash
                     _filter(a, addr, TRASH_FILTER, "trash", keep=kq, source=act)
@@ -533,6 +535,8 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
                           "unsub_delete": "UNSUBSCRIBED", "autoarchive": "AUTO_ARCHIVED", "quarantine": "AUTO_ARCHIVED",
                           "block": "AUTO_ARCHIVED",
                           "keep": "APPROVED"}.get(act)
+                if no_link:   # nothing was unsubscribed: plain Unsubscribe changes nothing, the others keep what they did
+                    status = None if act == "unsubscribe" else "AUTO_ARCHIVED"
                 with db() as c:
                     if status:
                         _newsletter(c, a, addr, status)
