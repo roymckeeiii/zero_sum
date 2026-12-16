@@ -121,7 +121,7 @@ class SupportedRelease(unittest.TestCase):
 
     def test_reads_the_pinned_release(self):
         self.assertEqual(izdb.supported_release(), read("inbox-zero.version").strip())
-        self.assertEqual(izdb.supported_release(), "v2.30.0")
+        self.assertEqual(izdb.supported_release(), "v2.25.8")
 
     def test_missing_or_malformed_file_reads_unknown(self):
         import tempfile
