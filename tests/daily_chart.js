@@ -34,6 +34,12 @@ try {
   assert.ok(wide.includes('viewBox="0 0 900 200"'));
   const labels = (svg) => (svg.match(/text-anchor="middle"/g) || []).length;
   assert.ok(labels(narrow) <= 4 && labels(narrow) < labels(wide), `${labels(narrow)} vs ${labels(wide)} day labels`);
+  // a quiet month (busiest day 1 or 2 emails): whole-number gridlines, each labelled once
+  const ticks = (svg) => Array.from(svg.matchAll(/text-anchor="end"[^>]*>([^<]*)</g), (m) => m[1]);
+  at("2026-11-19T12:00:00Z");
+  assert.deepStrictEqual(ticks(t.dailyChart([{ day: "2026-11-19", email: "a@x.com", count: 1 }], 3, "UTC").svg), ["0", "1"]);
+  assert.deepStrictEqual(ticks(t.dailyChart([{ day: "2026-11-19", email: "a@x.com", count: 2 }], 3, "UTC").svg), ["0", "1", "2"]);
+  assert.deepStrictEqual(ticks(t.dailyChart([{ day: "2026-11-19", email: "a@x.com", count: 40 }], 3, "UTC").svg), ["0", "10", "20", "30", "40"]);
   console.log("DAILY-CHART OK");
 } finally {
   Date.now = realNow;

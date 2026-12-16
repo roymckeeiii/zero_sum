@@ -823,7 +823,7 @@ function dailyChart(daily, days, tz, width = 900) {
   const today = Date.parse(dayIn(tz, Date.now()) + "T00:00:00Z"), list = [];
   for (let i = days - 1; i >= 0; i--) { const dt = new Date(today - i * 864e5).toISOString().slice(0, 10); list.push({ day: dt, ...(byDay[dt] || { total: 0, parts: {} }) }); }
   const W = Math.round(Math.max(280, Math.min(900, width || 900))), H = 200, L = 40, B = 22, T = 8, max = Math.max(1, ...list.map((x) => x.total));
-  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw);
+  const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw))), step = Math.max(1, [1, 2, 5, 10].map((m) => m * mag).find((v) => v >= raw));   // whole emails: never a 0.5 step
   const top = Math.ceil(max / step) * step, nt = Math.round(top / step);
   const bw = (W - L) / list.length, gap = Math.min(2, bw * 0.25), y = (v) => T + (H - B - T) * (1 - v / top);
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Emails received per day, all accounts">`;
