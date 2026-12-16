@@ -160,6 +160,11 @@ def flag(d: dict[str, Any], name: str) -> bool:
     raise ValueError(f"bad {name}: expected true or false")
 
 
+def has_word_char(word: str) -> bool:
+    """True if the word has a letter or digit: symbols alone ("!!!", "$$$") give a subject search nothing to match."""
+    return re.search(r"[^\W_]", word) is not None
+
+
 def keep_query(words: Iterable[Any] | None) -> str | None:
     """Gmail search for 'subject contains any of these words/phrases', or None. Input is cleaned, not trusted: a list
     of words (text or whole numbers). A word that cleans to nothing (only symbols or emoji) is refused, not dropped."""
@@ -173,7 +178,8 @@ def keep_query(words: Iterable[Any] | None) -> str | None:
     for w in raw:
         # every leading hyphen and space goes: "-word" would negate, and so would "- -word" (only the first run used to go)
         clean = re.sub(r"^[\s-]+", "", re.sub(r"[^\w\s'&$%!-]", " ", str(w), flags=re.U)).strip()
-        if not clean:   # dropped, the mail it was meant to keep would get the destructive action with the rest
+        if not has_word_char(clean):   # empty, or symbols only ("!!!"): nothing for subject:() to match;
+            # dropped, the mail it was meant to keep would get the destructive action with the rest
             raise ValueError(f"the keep word {str(w)[:40]!r} has no letters or digits")
         if len(clean) > KEEP_WORD_MAX:   # cut, "loyal customers" became "loyal custom": Gmail matches whole words
             raise ValueError(f"the keep word {str(w)[:40]!r}... is longer than {KEEP_WORD_MAX} characters: use a shorter part of it")

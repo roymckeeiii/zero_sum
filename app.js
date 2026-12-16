@@ -349,12 +349,13 @@ function askDialog(a, s, ai) {
   $("#dlg-ai").innerHTML = ai ? `<p><b>AI suggests: ${esc(LABELS[ai.action] || ai.action)}</b>${ai.keep_words.length ? `, keeping subjects with
     <i>${ai.keep_words.map(esc).join(", ")}</i>` : ""}. ${esc(ai.reason)}</p><p class="note">From ${ai.sampled} recent emails (${esc(ai.model)}).
     Green = kept, the rest gets the action:</p><ul class="subjects">` + ai.subjects.slice(0, 25).map((x) =>
-    `<li class="${x.kept ? "kept" : ""}">${x.count}× ${esc(x.subject)}</li>`).join("") + "</ul>" : "";
+    `<li class="${x.kept ? "kept" : ""}" data-s="${esc(x.subject)}">${x.count}× ${esc(x.subject)}</li>`).join("") + "</ul>" : "";
   $("#dlg-ok").textContent = LABELS[a] || "Confirm";
   $("#dlg-ok").className = ["unsub_delete", "delete", "block", "spam"].includes(a) ? "danger" : "primary";
   const preview = () => {  // live: which sample subjects the typed keep words would keep
     const w = $("#dlg-keep").value.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
-    d.querySelectorAll(".subjects li").forEach((li) => li.classList.toggle("kept", subjectHas(w, li.textContent)));
+    // the subject alone: the shown text starts with the count ("12× ..."), which a number keep word would match
+    d.querySelectorAll(".subjects li").forEach((li) => li.classList.toggle("kept", subjectHas(w, li.dataset.s ?? "")));
   };
   /* the real number this action will touch: counted by the server with the same Gmail searches the action runs
      (every folder, every year), not the "recent emails" figure of the list; recounted when the keep words change */
@@ -371,6 +372,7 @@ function askDialog(a, s, ai) {
   };
   $("#dlg-keep").oninput = () => { preview(); clearTimeout(countT); countT = setTimeout(count, 700); };
   count();
+  d.returnValue = "";   // Escape closes without setting it: a stale "ok" from the last dialog would run this action
   d.showModal();
   return new Promise((res) => {
     d.onclose = () => res(d.returnValue === "ok" ? { keep: $("#dlg-keep").value.split(",").map((x) => x.trim()).filter(Boolean) } : null);
@@ -514,6 +516,7 @@ $("#c-prot").onclick = async (e) => {
 $("#c-protect-many").onclick = async () => {
   const d = $("#dlg-protect");
   $("#dlg-protect-text").value = "";
+  d.returnValue = "";   // as in askDialog: Escape must not reuse the last "ok"
   d.showModal();
   const ok = await new Promise((res) => { d.onclose = () => res(d.returnValue === "ok"); });
   const text = $("#dlg-protect-text").value;
@@ -638,8 +641,11 @@ function readCard(i) {  // editor state back into S.plans[i]
   if (!card || !OPEN_PLAN.has(p.status)) return p;
   const rule = card.querySelector('[data-f="rule"]');
   if (rule) { if (rule.value !== p.keep_rule) p._verdicts = null; p.keep_rule = rule.value; }
-  p.groups = [...card.querySelectorAll(".g[data-gi]")].map((g) => ({ label: g.querySelector('[data-f="label"]').value.trim(),
-    words: g.querySelector('[data-f="words"]').value.split(",").map((w) => w.trim()).filter(Boolean), action: g.querySelector('[data-f="action"]').value }));
+  // the AI-mode card draws no group rows: read them only in word mode, or a switch to AI and back loses every group
+  if ((p.mode || "words") === "words") {
+    p.groups = [...card.querySelectorAll(".g[data-gi]")].map((g) => ({ label: g.querySelector('[data-f="label"]').value.trim(),
+      words: g.querySelector('[data-f="words"]').value.split(",").map((w) => w.trim()).filter(Boolean), action: g.querySelector('[data-f="action"]').value }));
+  }
   p.default = card.querySelector('[data-f="default"]').value;
   return p;
 }

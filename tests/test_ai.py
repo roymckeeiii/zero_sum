@@ -155,6 +155,18 @@ class UntrustedContent(World):
         plan = ai.make_plan("deals@shop.com")
         self.assertEqual((plan["default"], [g["action"] for g in plan["groups"]]), ("quarantine", ["delete"]))
 
+    def test_ai_keep_words_of_symbols_only_are_dropped(self):
+        self.wire('{"action": "delete", "keep_words": ["!!!", "order", "$$$", "50%"], "reason": "r"}')
+        self.assertEqual(ai.suggest({"addr": "deals@shop.com"})["keep_words"], ["order", "50%"])
+
+    def test_six_ai_keep_words_are_counted_after_the_empty_ones_are_dropped(self):
+        # The first six were taken before empty and symbol-only words were dropped, so those used up places and real
+        # words after them were lost.
+        words = ["!!!", "", "---", "order", "receipt", "invoice", "shipped", "refund", "booking", "extra"]
+        self.wire(json.dumps({"action": "delete", "keep_words": words, "reason": "r"}))
+        self.assertEqual(ai.suggest({"addr": "deals@shop.com"})["keep_words"],
+                         ["order", "receipt", "invoice", "shipped", "refund", "booking"])
+
     def test_an_ai_keep_word_too_long_is_kept_whole_so_apply_refuses_it(self):
         # DEFAULT - Roy may change. Cut at 40 characters, "... loyal customers" became "... loyal custom": Gmail
         # matches whole words, so it kept nothing. Kept whole, the page shows the word the AI meant, and Apply (or
