@@ -1,14 +1,15 @@
 """Keyboard and screen-reader basics of the page: rows and accounts can be reached and opened from the keyboard,
 their buttons show on focus as on hover, form fields and tick boxes have names, and text colours keep a 4.5:1
-contrast in both themes (runs a11y.js under node for what app.js draws)."""
+contrast in both themes (runs a11y.js under node for what the page script draws)."""
 import os, re, shutil, subprocess, unittest
+
+from page import script
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 with open(os.path.join(ROOT, "index.html"), encoding="utf-8") as _f:
     HTML = _f.read()
-with open(os.path.join(ROOT, "app.js"), encoding="utf-8") as _f:
-    JS = _f.read()
+JS = script()
 
 
 def ratio(a, b):

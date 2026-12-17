@@ -1,4 +1,4 @@
-"""The keep-word matcher exists twice: guard.subject_has (server previews) and subjectHas in app.js (browser
+"""The keep-word matcher exists twice: guard.subject_has (server previews) and subjectHas in the page script (browser
 previews). Both must agree with each other, and with what the applied Gmail search `subject:(word)` matches, on one
 shared list of cases: tests/keep_words.json."""
 import json, os, shutil, subprocess, sys, unittest

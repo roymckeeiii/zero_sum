@@ -2,6 +2,8 @@
 reads, and deploy/zero-sum.container.in is a hardened quadlet with a health check on the deep endpoint."""
 import glob, os, re, unittest
 
+import page
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -104,7 +106,7 @@ class ConfigurationTable(unittest.TestCase):
                 self.assertEqual(m.group(1), self.shown(default), name)
 
     def test_every_inbox_key_is_documented(self):
-        js = read("app.js")
+        js = page.script()
         handler = js.split("document.onkeydown", 1)[1].split("\n};", 1)[0]
         keys = set(re.findall(r'e\.key === "(.)"', handler)) - {" "}
         self.assertGreaterEqual(keys, {"j", "k", "e", "s", "#", "u", "/"})
@@ -113,6 +115,17 @@ class ConfigurationTable(unittest.TestCase):
         for k in sorted(keys):
             self.assertIn(f"`{k}`", inbox_row, f"README Inbox keys miss {k}")
             self.assertRegex(hint, rf"(^|[ /]){re.escape(k)}([ /]|$)", f"index.html key hint misses {k}")
+
+
+class PageScripts(unittest.TestCase):
+    def test_the_server_serves_every_page_script_and_nothing_else_from_js(self):
+        import sys
+        sys.path.insert(0, ROOT)
+        import app
+        served = {p for p in app.STATIC if p.startswith("/js/")}
+        on_disk = {"/js/" + os.path.basename(p) for p in glob.glob(os.path.join(ROOT, "js", "*.js"))}
+        self.assertEqual(served, on_disk)
+        self.assertIn('<script type="module" src="/js/main.js"></script>', read("index.html"))
 
 
 class Quadlet(unittest.TestCase):
@@ -137,7 +150,8 @@ class Quadlet(unittest.TestCase):
     def test_the_image_runs_unprivileged_and_ships_the_split_modules(self):
         cf = read("Containerfile")
         self.assertIn("USER 65534:65534", cf)
-        self.assertIn("COPY *.py *.html *.js grants.sql inbox-zero.version /app/", cf)   # izdb.supported_release()
+        self.assertIn("COPY *.py *.html grants.sql inbox-zero.version /app/", cf)   # izdb.supported_release()
+        self.assertIn("COPY js /app/js/", cf)   # the page's scripts
 
 
 class ReadmeLinks(unittest.TestCase):

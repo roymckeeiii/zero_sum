@@ -1,11 +1,12 @@
-// Loads app.js in a vm sandbox with a small stub DOM and a fetch whose answers the test releases, in any order.
+// Loads the page script (tests/page_source.js) in a vm sandbox with a small stub DOM and a fetch whose answers the test releases, in any order.
 // Elements found with $()/querySelector remember what is written to them (innerHTML, onclick, ...), so a test can
 // read what was drawn and click what was wired up; setInterval callbacks are kept in `intervals`, to be run by hand. Shared by the node-run UI tests.
 "use strict";
-const fs = require("fs"), path = require("path"), vm = require("vm");
+const vm = require("vm");
+const { source } = require("./page_source");
 
 function load(exportNames) {
-  const src = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8") + `\n;globalThis.__t = { ${exportNames.join(", ")} };`;
+  const src = source() + `\n;globalThis.__t = { ${exportNames.join(", ")} };`;
   const stub = () => new Proxy(function () {}, {
     get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : k === Symbol.iterator ? [][Symbol.iterator] : stub()),
     set: () => true, apply: () => stub(), construct: () => stub(),

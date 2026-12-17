@@ -1,8 +1,9 @@
 // RFC-001885: an older search (or Load more) that answers after a newer one must not overwrite the list.
-// Runs app.js's real loadList in a sandbox with a stub DOM and a fetch whose answers we release in any order.
+// Runs the page's real loadList in a sandbox with a stub DOM and a fetch whose answers we release in any order.
 "use strict";
-const fs = require("fs"), path = require("path"), vm = require("vm");
-const src = fs.readFileSync(path.join(__dirname, "..", "app.js"), "utf8") + "\n;globalThis.__t = { S, loadList };";
+const vm = require("vm");
+const { source } = require("./page_source");
+const src = source() + "\n;globalThis.__t = { S, loadList };";
 const stub = () => new Proxy(function () {}, {
   get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : stub()),
   set: () => true, apply: () => stub(), construct: () => stub(),
@@ -18,7 +19,7 @@ ctx.globalThis = ctx;
 vm.createContext(ctx);
 vm.runInContext(src, ctx);
 const { S, loadList } = ctx.__t;
-const settleBoot = async () => {   // answer whatever app.js asked for at load (accounts, config, ...) with empty data
+const settleBoot = async () => {   // answer whatever the page asked for at load (accounts, config, ...) with empty data
   for (let i = 0; i < 5; i++) {
     for (const p of pending.splice(0)) {
       const body = p.url.includes("/api/accounts") ? [] : p.url.includes("/api/messages") ? { items: [], errors: [], next: "" } : {};

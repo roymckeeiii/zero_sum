@@ -8,6 +8,7 @@ os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
 import actions, aisort, collector, gmailops, guard  # noqa: E402
+import page  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
 
 # the modules a sender action runs through; a stand-in is set in each of them that has the name
@@ -116,9 +117,7 @@ class Preview(World):
         self.assertEqual(len(reads), 10)
         self.assertEqual((st["total"], st["unchecked"]), (3 + 10, 50 - 3 - 10))
         self.assertEqual(sum(a["count"] + a["unchecked"] for a in st["accounts"]), 50)
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, "app.js"), encoding="utf-8") as f:
-            self.assertIn("up to ${fmt(n + u)}", f.read())   # the dialog shows the rest as "up to"
+        self.assertIn("up to ${fmt(n + u)}", page.script())   # the dialog shows the rest as "up to"
 
     def test_a_count_at_the_limit_says_so_and_only_the_chosen_accounts_are_counted(self):
         self.sizes["acc1"] = 10 ** 6
@@ -156,9 +155,7 @@ class Preview(World):
         self.assertEqual(actions.preview({"addr": "alerts@bank.com", "action": "star"})["steps"][0]["total"], 5)
 
     def test_the_dialog_asks_the_server_instead_of_quoting_the_recent_window(self):
-        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, "app.js"), encoding="utf-8") as f:
-            js = f.read()
+        js = page.script()
         self.assertNotIn("recent emails across", js)
         self.assertIn('api("/api/sender/preview"', js)
         import app

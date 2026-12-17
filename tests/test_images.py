@@ -1,4 +1,4 @@
-"""Reader (runs app.js under node): "Show images" is for the one message it was clicked on, not every later one."""
+"""Reader (runs the page script under node): "Show images" is for the one message it was clicked on, not every later one."""
 import os, shutil, subprocess, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

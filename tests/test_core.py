@@ -10,6 +10,7 @@ os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 import actions, aisort, collector, core, gmailops, guard, inbox, rulesync  # noqa: E402
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
+import page  # noqa: E402
 from fakes import Patched  # noqa: E402
 
 # the modules a sender action runs through; a stand-in is set in each of them that has the name
@@ -431,8 +432,7 @@ class Previews(unittest.TestCase):
             self.assertEqual(guard.subject_has(words, subject), expect, (words, subject))
 
     def test_the_browser_preview_uses_the_same_rule(self):
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.js"), encoding="utf-8") as f:
-            js = f.read()
+        js = page.script()
         self.assertIn("function subjectHas(", js)
         self.assertNotIn("toLowerCase().includes(x)", js)       # the old substring previews are gone
         self.assertNotIn("sub.includes(w.toLowerCase())", js)

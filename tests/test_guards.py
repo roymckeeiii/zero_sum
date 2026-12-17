@@ -8,6 +8,7 @@ os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
 import actions, aisort, collector, gmailops, guard  # noqa: E402
+import page  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
 
 # the modules a sender action runs through; a stand-in is set in each of them that has the name
@@ -858,8 +859,7 @@ class QuarantineBadge(World):
         self.assertEqual(self.g.reads, ["/labels/Label_Q", "/labels/Label_Q"])
 
     def test_page_start_asks_only_for_the_count(self):
-        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.js"), encoding="utf-8") as f:
-            js = f.read()
+        js = page.script()
         self.assertIn('api("/api/quarantine/count")', js)
         self.assertEqual(js.count('api("/api/quarantine")'), 1)   # the full listing: only in the tab's own load
         tab = js[js.index("async function loadQuarantine("):]

@@ -1,4 +1,4 @@
-"""Rules tab (runs app.js under node): "Sync now" shows every delete it would make and asks first; only confirmed
+"""Rules tab (runs the page script under node): "Sync now" shows every delete it would make and asks first; only confirmed
 deletes are sent to the server. A rule that forwards / sends / calls a webhook shows where to, and copying it needs a
 separate, confirmed "allow sending"."""
 import os, shutil, subprocess, unittest

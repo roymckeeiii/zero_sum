@@ -14,6 +14,6 @@ const browser = ro(["window", "document", "fetch", "URLSearchParams", "URL", "se
 const node = ro(["require", "module", "process", "console", "__dirname", "__filename", "setTimeout", "clearTimeout",
   "setInterval", "clearInterval", "URL", "URLSearchParams", "globalThis", "Buffer"]);
 export default [
-  { files: ["app.js"], languageOptions: { ecmaVersion: 2022, sourceType: "script", globals: browser }, rules },
+  { files: ["js/*.js"], languageOptions: { ecmaVersion: 2022, sourceType: "module", globals: browser }, rules },
   { files: ["tests/**/*.js"], languageOptions: { ecmaVersion: 2022, sourceType: "commonjs", globals: node }, rules },
 ];

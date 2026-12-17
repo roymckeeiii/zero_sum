@@ -1,5 +1,5 @@
-"""The sender peek (20 most recent emails, app.js recent()) doesn't keep a failed read, and is read again after an
-action moves the sender's mail (runs app.js under node)."""
+"""The sender peek (20 most recent emails, the page's recent()) doesn't keep a failed read, and is read again after an
+action moves the sender's mail (runs the page script under node)."""
 import os, shutil, subprocess, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

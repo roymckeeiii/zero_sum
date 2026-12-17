@@ -9,6 +9,7 @@ os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
 import analytics  # noqa: E402
+import page  # noqa: E402
 from fakes import Accounts, Db, Patched  # noqa: E402
 
 
@@ -87,8 +88,7 @@ class Chart(unittest.TestCase):
                            env={**os.environ, "TZ": "America/New_York"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("LOCAL-TIMES OK", r.stdout)
-        with open(os.path.join(os.path.dirname(HERE), "app.js"), encoding="utf-8") as f:
-            js = f.read()
+        js = page.script()
         self.assertNotIn('.at.slice(0, 16)', js)     # the server's text, in the database's zone, is not shown as is
 
 
