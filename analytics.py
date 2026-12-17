@@ -4,7 +4,7 @@ across accounts), and cleanup totals (Newsletter statuses). Every number comes w
 import re
 from typing import Any
 
-from core import ACC, POOL, db, gmail
+from core import ACC, POOL, best_effort, db, gmail
 
 TZ_NAME = re.compile(r"[A-Za-z0-9_+\-/]{1,64}")
 
@@ -51,12 +51,13 @@ def overview(q: dict[str, list[str]]) -> dict[str, Any]:
         collect = c.execute("SELECT count(*) FILTER (WHERE backfill_done), count(*), min(oldest) "
                             "FROM unified.collect_state WHERE account_id = ANY(%s)", (ids,)).fetchone()
 
-    def inbox_now(a: str) -> tuple[str, int | None, int | None]:
-        try:
-            d = gmail(a, "/labels/INBOX")
-            return a, d.get("messagesTotal", 0), d.get("threadsUnread", 0)
-        except Exception:  # noqa: BLE001
-            return a, None, None
+    def read(a: str) -> tuple[str, int | None, int | None]:
+        d = gmail(a, "/labels/INBOX")
+        return a, d.get("messagesTotal", 0), d.get("threadsUnread", 0)
+
+    def inbox_now(a: str) -> tuple[str, int | None, int | None]:   # an account that cannot answer shows no count
+        unknown: tuple[str, int | None, int | None] = (a, None, None)
+        return best_effort(lambda: read(a), unknown)
     now = {a: (t, u) for a, t, u in POOL.map(inbox_now, list(accs))}
 
     by_rule: dict[str, dict[str, Any]] = {}

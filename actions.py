@@ -9,7 +9,7 @@ from typing import Any, Literal
 import ai
 from aisort import start_ai_sort, stop_automation
 from collector import BACKFILL_DAYS, collect_status, qs
-from core import ACC, POOL, db, env_number, gmail, gmail_list, label_id, log, new_id
+from core import ACC, POOL, best_effort, db, env_number, gmail, gmail_list, label_id, log, new_id
 from gmailops import (ARCHIVE_FILTER, AUTOMATION_KINDS, BUSY_NOTE, FOREIGN_NOTE, MAX_BULK, NEVER_SPAM_FILTER, QUARANTINE, QUARANTINE_Q,
                       STAR_FILTER, TRASH_FILTER, _ACTION, SenderBusy, _batch, _filter, _modify_existing, _sender_lock,
                       bulk_query, foreign_filters, held_note, held_start, inbox_parts, lookup_budget, lookups_account,
@@ -646,23 +646,20 @@ def quarantine_list(q: object = None) -> dict[str, Any]:
     errors: list[dict[str, str]] = []
     totals: dict[str, int] = {}   # account id -> messages in Quarantine
 
-    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
-        try:
-            lid = _qlabel(a["id"])
-            if not lid:
-                return []
-            ids = [m["id"] for m in gmail_list(a["id"], f"/messages?labelIds={lid}", "messages", MAX_BULK)]
-            totals[a["id"]] = len(ids)
-            return [(a, i) for i in ids[:SHOW]]  # newest SHOW per account get details; actions use the full label
-        except Exception as e:  # noqa: BLE001
-            errors.append({"email": a["email"], "error": str(e)[:200]})
+    def listed(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+        lid = _qlabel(a["id"])
+        if not lid:
             return []
+        ids = [m["id"] for m in gmail_list(a["id"], f"/messages?labelIds={lid}", "messages", MAX_BULK)]
+        totals[a["id"]] = len(ids)
+        return [(a, i) for i in ids[:SHOW]]  # newest SHOW per account get details; actions use the full label
+
+    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:   # an account that fails is listed in errors
+        return best_effort(lambda: listed(a), [],
+                           lambda e: errors.append({"email": a["email"], "error": str(e)[:200]}))
 
     def safe(p: tuple[dict[str, Any], str]) -> Item | None:
-        try:
-            return meta(*p)
-        except Exception:  # noqa: BLE001
-            return None
+        return best_effort(lambda: meta(*p), None)
     pairs = [p for lst in POOL.map(ids, ACC.list()) for p in lst]
     items = sorted((i for i in POOL.map(safe, pairs) if i), key=lambda i: -i["ts"])
     groups: dict[str, dict[str, Any]] = {}
@@ -684,12 +681,12 @@ def quarantine_list(q: object = None) -> dict[str, Any]:
 def quarantine_count(q: object = None) -> dict[str, int]:
     """How much is in Quarantine over every account, for the tab's badge: one label read per account (messagesTotal),
     never the listing the tab itself makes (every id, then details for SHOW messages per account)."""
-    def one(a: dict[str, Any]) -> int:
-        try:
-            lid = _qlabel(a["id"])
-            return int(gmail(a["id"], f"/labels/{lid}").get("messagesTotal") or 0) if lid else 0
-        except Exception:  # noqa: BLE001 - a badge: an account that cannot answer counts as nothing
-            return 0
+    def total(a: dict[str, Any]) -> int:
+        lid = _qlabel(a["id"])
+        return int(gmail(a["id"], f"/labels/{lid}").get("messagesTotal") or 0) if lid else 0
+
+    def one(a: dict[str, Any]) -> int:   # a badge: an account that cannot answer counts as nothing
+        return best_effort(lambda: total(a), 0)
     return {"total": sum(POOL.map(one, ACC.list()))}
 
 

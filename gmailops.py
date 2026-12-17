@@ -8,7 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 from collector import CPOOL, SKIP, _store, qs
-from core import ACC, POOL, db, env_number, gmail, gmail_list, gmail_spare, header, label_id, log, pg_text, record_id
+from core import ACC, POOL, best_effort, db, env_number, gmail, gmail_list, gmail_spare, header, label_id, log, pg_text, record_id
 from guard import (frm, guard_sender, is_protected, mailbox, own_address, own_set, protected_set, removes_mail, sender_addr,
                    sender_matches, SENDER_KEY)
 from mailmeta import Item, meta
@@ -886,17 +886,12 @@ def sender_recent(q: dict[str, list[str]]) -> dict[str, Any]:
     addr = sender_addr(q.get("addr", [""])[0])
     n = max(1, min(int(q.get("n", ["20"])[0]), 50))
 
-    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
-        try:
-            return [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{frm(addr)} -in:trash -in:spam"), "messages", n)]
-        except Exception:  # noqa: BLE001
-            return []
+    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:   # a preview: an account that fails shows nothing
+        return best_effort(lambda: [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{frm(addr)} -in:trash -in:spam"),
+                                                                       "messages", n)], [])
 
     def safe(p: tuple[dict[str, Any], str]) -> Item | None:
-        try:
-            return meta(*p)
-        except Exception:  # noqa: BLE001
-            return None
+        return best_effort(lambda: meta(*p), None)
     pairs = [p for lst in POOL.map(ids, ACC.list()) for p in lst]
     items = sorted((i for i in POOL.map(safe, pairs) if i), key=lambda i: -i["ts"])[:n]
     return {"addr": addr, "items": items}

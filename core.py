@@ -3,8 +3,9 @@
 mailclient.py (linked accounts, Google tokens, Gmail calls and rate limit). What is left here are small helpers with no
 other home and the shared worker pool."""
 import re, secrets, string
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, TypeVar
 
 from database import POOL_DB, SCHEMA, _Checkout, _Pool, db, init_schema, log, set_setting, setting
 from mailclient import (ACC, GMAIL, Accounts, Bucket, GmailError, _bucket_lock, _buckets, _cost, _idempotent, _labels,
@@ -13,10 +14,23 @@ from settings import MASTER, OWNERS, env_number
 
 __all__ = ["ACC", "GMAIL", "MASTER", "OWNERS", "POOL", "POOL_DB", "SCHEMA", "Accounts", "Bucket", "GmailError",
            "_Checkout", "_Pool", "_bucket_lock", "_buckets", "_cost", "_idempotent", "_labels", "accounts_query",
-           "db", "decrypt", "env_number", "gmail", "gmail_list", "gmail_spare", "header", "init_schema", "key",
+           "best_effort", "db", "decrypt", "env_number", "gmail", "gmail_list", "gmail_spare", "header", "init_schema", "key",
            "label_id", "labels", "log", "new_id", "pg_text", "record_id", "set_setting", "setting"]
 
 POOL = ThreadPoolExecutor(max_workers=24)
+T = TypeVar("T")
+
+
+def best_effort(fn: Callable[[], T], default: T, on_error: Callable[[Exception], object] | None = None) -> T:
+    """fn(), or `default` when it raises any error (after on_error(e), when given). For reads where one account or
+    message that cannot answer must not stop the rest: a badge, a preview, a list. The one place such a read drops
+    an error, so each caller says why it may."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 - see above: callers choose this on purpose
+        if on_error:
+            on_error(e)
+        return default
 
 
 def new_id() -> str:
