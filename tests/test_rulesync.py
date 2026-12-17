@@ -460,6 +460,38 @@ class Removals(World):
         self.assertIn("NOT EXISTS (SELECT 1 FROM unified.rule_map", sql)
 
 
+class PlanRemovals(unittest.TestCase):
+    """The middle step of a sync works on plain values: no database and no Gmail."""
+    ACC = {"id": "acc2", "email": "two@x.com"}
+
+    def plan(self, rmap, trules, backups=None, apply=True, **allow):
+        allow = {"keys": set(), "budget": 0, "removals": True, "outbound": {}} | allow
+        return rulesync._plan_removals(self.ACC, {}, set(), trules, rmap, backups or {}, apply, allow)
+
+    def test_an_unconfirmed_delete_waits_and_a_confirmed_one_goes(self):
+        rmap, trules = {"m1": ("t1", "h", False)}, {"t1": {"id": "t1", "name": "Receipts", "systemType": None}}
+        ops, removals = self.plan(rmap, trules)
+        self.assertEqual([o["op"] for o in ops], ["held"])
+        self.assertEqual(removals, [])
+        ops, removals = self.plan(rmap, trules, keys={"acc2:t1"})
+        self.assertEqual([o["op"] for o in ops], ["delete"])
+        self.assertEqual(removals, [("delete", "m1", "t1", None, "master rule removed")])
+
+    def test_an_adopted_rule_with_its_backup_is_put_back_never_deleted(self):
+        rmap, trules = {"m1": ("t1", "h", True)}, {"t1": {"id": "t1", "name": "Receipts", "systemType": None}}
+        b = (5, {"name": "My receipts", "systemType": None}, [])
+        ops, removals = self.plan(rmap, trules, {"t1": b})
+        self.assertEqual([o["op"] for o in ops], ["restore"])
+        self.assertEqual(removals, [("restore", "m1", "t1", b, "master rule removed")])
+
+    def test_only_an_applied_pass_spends_the_automatic_budget(self):
+        rmap, trules = {"m1": ("t1", "h", False)}, {"t1": {"id": "t1", "name": "R", "systemType": None}}
+        for apply, left, op in ((False, 1, "delete"), (True, 0, "delete")):
+            allow = {"keys": set(), "budget": 1, "removals": True, "outbound": {}}
+            ops, _ = rulesync._plan_removals(self.ACC, {}, set(), trules, rmap, {}, apply, allow)
+            self.assertEqual(([o["op"] for o in ops], allow["budget"]), ([op], left))
+
+
 class Restore(World):
     """Rules tab: any backup can be put back by hand."""
 

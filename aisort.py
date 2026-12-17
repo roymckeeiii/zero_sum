@@ -13,7 +13,7 @@ from core import ACC, db, env_number, gmail_list, label_id, log
 from gmailops import (ARCHIVED_PART, INBOX_PART, MAX_BULK, QUARANTINE, QUARANTINE_Q, _ACTION, _batch, part_note, sender_recent,
                       senders_of)
 from guard import frm, is_protected, own_address, sender_addr, sender_matches
-from inbox import meta
+from mailmeta import meta
 
 Account = dict[str, Any]          # an ACC.list() row
 Pair = tuple[Account, str]       # (account, Gmail message id)

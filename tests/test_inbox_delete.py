@@ -8,8 +8,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import cleanup, inbox  # noqa: E402
+import actions, aisort, collector, gmailops, guard, inbox, mailmeta  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
+
+# the modules a sender action runs through; a stand-in is set in each of them that has the name
+MAIL = (guard, collector, gmailops, aisort, actions)
 
 BANK, VIP, ME, JUNK = "alerts@mail.bank.com", "vip@x.org", "me@x.com", "deals@shop.com"
 
@@ -38,9 +41,9 @@ class InboxDelete(unittest.TestCase):
         # one thread t1: the inbox message m1 (from JUNK), your own reply m2 and a protected bank alert m3
         self.g.meta = {"aa0001": f"Deals <{JUNK}>", "aa0002": f"Me <{ME}>", "aa0003": f"Bank <{BANK}>",
                        "aa0004": f"VIP <{VIP}>"}
-        for p in (Patched(cleanup, db=self.db, gmail=self.g, ACC=self.acc, log=lambda *a, **k: None,
+        for p in (Patched(MAIL, db=self.db, gmail=self.g, ACC=self.acc, log=lambda *a, **k: None,
                           _store=lambda *a, **k: 0, _background=lambda fn, *a: None),
-                  Patched(inbox, ACC=self.acc, gmail=self.g, _meta={})):
+                  Patched((inbox, mailmeta), ACC=self.acc, gmail=self.g, _meta={})):
             p.__enter__()
             self.addCleanup(p.__exit__)
 
@@ -73,7 +76,7 @@ class InboxDelete(unittest.TestCase):
         self.db.execute = lambda sql, params=None: (order.append("journal") if "INSERT INTO unified.action_log" in sql
                                                     else None) or real(sql, params)
         g = self.g
-        inbox.gmail = cleanup.gmail = lambda *a, **k: (order.append("gmail") if a[2:3] == ("POST",) else None) or g(*a, **k)
+        inbox.gmail = mailmeta.gmail = gmailops.gmail = lambda *a, **k: (order.append("gmail") if a[2:3] == ("POST",) else None) or g(*a, **k)
         r = self.delete("aa0001")
         self.assertEqual(order[:2], ["journal", "gmail"])                     # recorded before it happens
         self.assertEqual(list(self.journal), [r["undo"]])                     # the page's Undo names this entry
@@ -82,7 +85,7 @@ class InboxDelete(unittest.TestCase):
         self.assertIn(JUNK, row["note"])
         self.assertIn("Inbox", row["note"])
         self.g.calls.clear()
-        self.assertEqual(cleanup.undo_action({"id": r["undo"]})["restored"], 1)
+        self.assertEqual(gmailops.undo_action({"id": r["undo"]})["restored"], 1)
         self.assertEqual([(c[1], c[3]) for c in self.g.calls],
                          [("/messages/batchModify", {"ids": ["aa0001"], "addLabelIds": [], "removeLabelIds": ["TRASH"]})])
 
@@ -103,7 +106,7 @@ class InboxDelete(unittest.TestCase):
             if "format=minimal" in path:
                 raise RuntimeError("Gmail GET /messages/aa0001: 503 Service Unavailable")
             return real(acc, path, method, body, retry)
-        cleanup.gmail = flaky
+        gmailops.gmail = flaky
         with self.assertRaises(PermissionError):
             self.delete("aa0001")
         self.assertEqual(self.g.calls, [])

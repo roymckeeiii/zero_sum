@@ -7,8 +7,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import cleanup  # noqa: E402
+import actions, aisort, collector, gmailops, guard  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
+
+# the modules a sender action runs through; a stand-in is set in each of them that has the name
+MAIL = (guard, collector, gmailops, aisort, actions)
 
 BANK, VIP, ME, JUNK = "alerts@mail.bank.com", "vip@x.org", "me@x.com", "deals@shop.com"
 REFUSED = (BANK, VIP, ME)   # protected by domain, protected by address, one of the linked accounts
@@ -21,7 +24,7 @@ class World(unittest.TestCase):
         self.db.on("SELECT DISTINCT account_id FROM unified.msg", [("acc1",)]).on("DISTINCT ON (account_id)", [])
         self.db.on("SET undo_started_at = clock_timestamp()", [("T1",)])   # an undo renewing its claim
         self.g.found["from:"] = ["aa11bb", "aa22cc"]
-        self.p = Patched(cleanup, db=self.db, gmail=self.g, ACC=self.acc, log=lambda *a, **k: None,
+        self.p = Patched(MAIL, db=self.db, gmail=self.g, ACC=self.acc, log=lambda *a, **k: None,
                          gmail_list=lambda a, path, key, limit: self.g(a, path).get(key, []),
                          label_id=lambda a, name, create=True: "Label_Q", _one_click=lambda url: True,
                          _background=lambda fn, *a: fn(*a),   # background work runs at once here,
@@ -40,49 +43,49 @@ class ChokePoint(World):
         for who in REFUSED:
             for add, remove in ((["TRASH"], []), (["SPAM"], ["INBOX"]), ([], ["INBOX"]), (["Label_Q"], ["INBOX"])):
                 with self.assertRaises(PermissionError, msg=(who, add, remove)):
-                    cleanup._batch("acc1", ["m1"], add=add, remove=remove, sender=who)
+                    gmailops._batch("acc1", ["m1"], add=add, remove=remove, sender=who)
             with self.assertRaises(PermissionError):
-                cleanup._batch("acc1", ["m1"], add=["TRASH"], sender={JUNK, who})   # one bad sender refuses the lot
+                gmailops._batch("acc1", ["m1"], add=["TRASH"], sender={JUNK, who})   # one bad sender refuses the lot
         self.untouched()
 
     def test_batch_still_stars_and_restores_their_mail(self):
-        self.assertEqual(cleanup._batch("acc1", ["m1"], add=["STARRED"], sender=BANK), 1)
-        self.assertEqual(cleanup._batch("acc1", ["m1"], add=["INBOX"], remove=["TRASH"], sender=BANK), 1)
-        self.assertEqual(cleanup._batch("acc1", ["m1"], add=["TRASH"], sender=JUNK), 1)
+        self.assertEqual(gmailops._batch("acc1", ["m1"], add=["STARRED"], sender=BANK), 1)
+        self.assertEqual(gmailops._batch("acc1", ["m1"], add=["INBOX"], remove=["TRASH"], sender=BANK), 1)
+        self.assertEqual(gmailops._batch("acc1", ["m1"], add=["TRASH"], sender=JUNK), 1)
 
     def test_batch_without_a_sender_leaves_out_protected_and_own_mail(self):
         self.db.on("SELECT id, from_addr FROM unified.msg", [("m1", JUNK), ("m2", BANK), ("m3", ME), ("m4", VIP)])
-        self.assertEqual(cleanup._batch("acc1", ["m1", "m2", "m3", "m4"], add=["TRASH"]), 1)
+        self.assertEqual(gmailops._batch("acc1", ["m1", "m2", "m3", "m4"], add=["TRASH"]), 1)
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["m1"]])
         self.assertEqual(self.db.said("INSERT INTO unified.action_log")[0][1][4], ["m1"])   # and only m1 is recorded
 
     def test_filter_refuses_trash_archive_and_quarantine_filters(self):
         q = {"addLabelIds": ["Label_Q"], "removeLabelIds": ["INBOX"]}
         for who in REFUSED:
-            for action, kind in ((cleanup.TRASH_FILTER, "trash"), (cleanup.ARCHIVE_FILTER, "archive"), (q, "quarantine"),
-                                 (cleanup.TRASH_FILTER, "star")):          # a wrong kind does not get round it
+            for action, kind in ((gmailops.TRASH_FILTER, "trash"), (gmailops.ARCHIVE_FILTER, "archive"), (q, "quarantine"),
+                                 (gmailops.TRASH_FILTER, "star")):          # a wrong kind does not get round it
                 with self.assertRaises(PermissionError, msg=(who, kind)):
-                    cleanup._filter("acc1", who, action, kind)
+                    gmailops._filter("acc1", who, action, kind)
         self.untouched()
         self.assertEqual(self.db.filters, [])
-        self.assertTrue(cleanup._filter("acc1", BANK, cleanup.STAR_FILTER, "star"))        # Auto-star is still allowed
-        self.assertTrue(cleanup._filter("acc1", "@bank.com", cleanup.NEVER_SPAM_FILTER, "never_spam"))
+        self.assertTrue(gmailops._filter("acc1", BANK, gmailops.STAR_FILTER, "star"))        # Auto-star is still allowed
+        self.assertTrue(gmailops._filter("acc1", "@bank.com", gmailops.NEVER_SPAM_FILTER, "never_spam"))
 
     def test_modify_existing_cannot_be_called_without_saying_whose_mail_it_is(self):
         with self.assertRaises(TypeError):
-            cleanup._modify_existing("acc1", "from:x@y.com", add=["TRASH"])
+            gmailops._modify_existing("acc1", "from:x@y.com", add=["TRASH"])
         for who in REFUSED:
             with self.assertRaises(PermissionError):
-                cleanup._modify_existing("acc1", f"from:{who}", add=["TRASH"], sender=who)
+                gmailops._modify_existing("acc1", f"from:{who}", add=["TRASH"], sender=who)
         self.untouched()
 
     def test_plan_groups_and_archive_helper_end_in_the_same_refusal(self):
         for who in REFUSED:
             for action in ("archive", "quarantine", "delete"):
                 with self.assertRaises(PermissionError):
-                    cleanup._plan_action("acc1", who, action, {}, "", "Label_Q")
+                    actions._plan_action("acc1", who, action, {}, "", "Label_Q")
             with self.assertRaises(PermissionError):
-                cleanup._archive_existing("acc1", who)
+                actions._archive_existing("acc1", who)
         self.untouched()
 
 
@@ -92,25 +95,25 @@ class OwnSpellings(World):
     def setUp(self):
         super().setUp()
         self.acc = Accounts(ME, "jane.doe@gmail.com")
-        self.p2 = Patched(cleanup, ACC=self.acc)
+        self.p2 = Patched(MAIL, ACC=self.acc)
         self.p2.__enter__()
         self.addCleanup(self.p2.__exit__)
 
     def test_variants_of_an_own_address_are_own(self):
         for addr in ("me+news@x.com", "ME@x.com", "jane.doe@gmail.com", "janedoe@gmail.com", "j.a.n.e.d.o.e+x@gmail.com",
                      "jane.doe@googlemail.com", "janedoe+shop@googlemail.com"):
-            self.assertTrue(cleanup.own_address(addr), addr)
+            self.assertTrue(guard.own_address(addr), addr)
         for addr in ("m.e@x.com", "me@x.co", "jane.doe@gmail.co", "janedoe2@gmail.com", "x+me@x.com"):
-            self.assertFalse(cleanup.own_address(addr), addr)   # dots only count at Gmail; the tag is after the +
+            self.assertFalse(guard.own_address(addr), addr)   # dots only count at Gmail; the tag is after the +
 
     def test_every_destructive_path_refuses_a_variant(self):
         for who in ("me+tag@x.com", "jane.doe+promo@googlemail.com", "janedoe@gmail.com"):
             with self.assertRaises(PermissionError, msg=who):
-                cleanup.sender_action({"addr": who, "action": "block"})
+                actions.sender_action({"addr": who, "action": "block"})
             with self.assertRaises(PermissionError, msg=who):
-                cleanup._batch("acc1", ["m1"], add=["TRASH"], sender=who)
+                gmailops._batch("acc1", ["m1"], add=["TRASH"], sender=who)
         self.db.on("SELECT id, from_addr FROM unified.msg", [("m1", JUNK), ("m2", "me+x@x.com"), ("m3", "jane.doe@googlemail.com")])
-        self.assertEqual(cleanup._batch("acc1", ["m1", "m2", "m3"], add=["TRASH"]), 1)
+        self.assertEqual(gmailops._batch("acc1", ["m1", "m2", "m3"], add=["TRASH"]), 1)
         self.untouched_but_m1()
 
     def untouched_but_m1(self):
@@ -128,7 +131,7 @@ class RealSender(World):
                        "aa33dd": f"Me <{ME}>", "aa44ee": "Deals AU <deals@shop.com.au>"}  # aa55ff: sender unknown
 
     def test_block_trashes_only_mail_really_from_that_sender(self):
-        r = cleanup.sender_action({"addr": JUNK, "action": "block"})
+        r = actions.sender_action({"addr": JUNK, "action": "block"})
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]])
         self.assertEqual(self.db.said("INSERT INTO unified.action_log")[0][1][4], ["aa11bb"])
         note = r["results"][0]["note"]
@@ -139,30 +142,30 @@ class RealSender(World):
     def test_every_destructive_path_checks_the_real_sender(self):
         for act in ("delete", "spam", "archive", "quarantine", "unsub_delete"):
             self.g.calls.clear()
-            cleanup.sender_action({"addr": JUNK, "action": act})
+            actions.sender_action({"addr": JUNK, "action": act})
             self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]], act)
         self.g.calls.clear()
-        cleanup._plan_action("acc1", JUNK, "delete", {}, "", "Label_Q")
+        actions._plan_action("acc1", JUNK, "delete", {}, "", "Label_Q")
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]])
 
     def test_starring_is_not_filtered(self):
-        cleanup.sender_action({"addr": JUNK, "action": "star"})
+        actions.sender_action({"addr": JUNK, "action": "star"})
         self.assertEqual(len(self.g.changes("batchModify")[0][3]["ids"]), 5)
 
 
 class EntryPoints(World):
     def test_every_destructive_sender_action_is_refused(self):
         for who in REFUSED:
-            for act in sorted(cleanup.DESTRUCTIVE):
+            for act in sorted(actions.DESTRUCTIVE):
                 with self.assertRaises(PermissionError, msg=(who, act)):
-                    cleanup.sender_action({"addr": who, "action": act, "keep": ["order"]})
+                    actions.sender_action({"addr": who, "action": act, "keep": ["order"]})
         self.untouched()
 
     def test_if_an_entry_check_were_missing_the_choke_point_still_refuses(self):
-        with Patched(cleanup, DESTRUCTIVE=set()):   # simulate a new action someone forgot to list as destructive
+        with Patched(MAIL, DESTRUCTIVE=set()):   # simulate a new action someone forgot to list as destructive
             for who in REFUSED:
                 for act in ("block", "delete", "quarantine", "autoarchive", "archive", "spam", "unsub_delete"):
-                    r = cleanup.sender_action({"addr": who, "action": act})
+                    r = actions.sender_action({"addr": who, "action": act})
                     self.assertEqual([x["ok"] for x in r["results"]], [False], (who, act))
         self.assertEqual(self.g.changes("batchModify") + self.g.changes("/settings/filters") + self.g.changes("/trash"), [])
         self.assertEqual(self.db.said("INSERT INTO unified.action_log"), [])
@@ -172,7 +175,7 @@ class EntryPoints(World):
             for plan in ({"default": "delete"}, {"default": "keep", "groups": [{"words": ["sale"], "action": "archive"}]},
                          {"default": "quarantine", "mode": "ai", "rule": "keep receipts"}):
                 with self.assertRaises(PermissionError, msg=(who, plan)):
-                    cleanup.apply_plan({"addr": who, **plan})
+                    actions.apply_plan({"addr": who, **plan})
         self.untouched()
         self.assertEqual(self.db.said("unified.ai_sort"), [])
 
@@ -180,14 +183,14 @@ class EntryPoints(World):
         self.db.on("FROM unified.ai_sort WHERE addr", [("keep news", "delete")])
         for who in REFUSED[:2]:
             with self.assertRaises(PermissionError):
-                cleanup._ai_sort_ids(who, "keep news", "delete", [(self.acc.list()[0], "m1")])
+                aisort._ai_sort_ids(who, "keep news", "delete", [(self.acc.list()[0], "m1")])
         import ai
-        with Patched(cleanup, is_protected=lambda addr, prot=None: False), \
+        with Patched(MAIL, is_protected=lambda addr, prot=None: False), \
                 Patched(ai, classify=lambda rule, items: [False] * len(items)):   # the pass's own check knocked out
             self.db.on("SELECT account_id, id, subject", [("acc1", "m1", "Sale", "")])
             self.g.meta["m1"] = ME
             with self.assertRaises(PermissionError):
-                cleanup._ai_sort_ids(ME, "keep news", "delete", [(self.acc.list()[0], "m1")])
+                aisort._ai_sort_ids(ME, "keep news", "delete", [(self.acc.list()[0], "m1")])
         self.assertEqual(self.g.changes("batchModify"), [])
 
     def test_ai_sort_acts_only_on_mail_really_from_the_sender(self):
@@ -200,7 +203,7 @@ class EntryPoints(World):
         judged = []
         with Patched(ai, classify=lambda rule, items: judged.extend(items) or [False] * len(items)):
             a1 = self.acc.list()[0]
-            cleanup._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb"), (a1, "aa22cc"), (a1, "aa33dd")])
+            aisort._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb"), (a1, "aa22cc"), (a1, "aa33dd")])
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]])
         self.assertEqual(judged, [("Sale", "")])                       # the others are not even sent to the AI
 
@@ -212,7 +215,7 @@ class EntryPoints(World):
         self.db.on("SELECT id FROM unified.msg", [("aa22cc",)])   # the held one is still in the local history
         self.g.meta = {"aa11bb": JUNK, "aa22cc": BANK}
         self.g.msg_labels = {"aa22cc": ["INBOX"]}
-        r = cleanup.undo_action({"id": 7})   # the real _store, against the fake database
+        r = gmailops.undo_action({"id": 7})   # the real _store, against the fake database
         # the held one went back to the inbox: it is read back and its local row says so; the other is read back too
         rows = {p[1]: p[8] for _, p in self.db.said("INSERT INTO unified.msg")}
         self.assertEqual(rows, {"aa22cc": True, "aa11bb": False})
@@ -229,7 +232,7 @@ class EntryPoints(World):
                    [("acc1", [], ["Label_Q"], ["aa11bb", "aa22cc"], "T0")])
         self.db.on("SELECT id, from_addr FROM unified.msg", [("aa11bb", JUNK), ("aa22cc", BANK)])
         self.g.meta = {"aa11bb": JUNK, "aa22cc": BANK}
-        r = cleanup.undo_action({"id": 7})
+        r = gmailops.undo_action({"id": 7})
         bodies = [c[3] for c in self.g.changes("batchModify")]
         self.assertEqual(bodies, [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": []}])
         self.assertNotIn(True, [p[0] for _, p in self.db.said("UPDATE unified.msg SET inbox")])
@@ -244,7 +247,7 @@ class EntryPoints(World):
         self.db.on("SELECT id, from_addr FROM unified.msg", [("aa11bb", JUNK)])
         self.db.seen[("acc1", "aa22cc")] = BANK
         self.g.meta = {"aa11bb": JUNK, "aa22cc": BANK}
-        r = cleanup.undo_action({"id": 7})
+        r = gmailops.undo_action({"id": 7})
         bodies = [c[3] for c in self.g.changes("batchModify")]
         self.assertEqual(bodies, [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": ["TRASH"]},
                                   {"ids": ["aa22cc"], "addLabelIds": ["INBOX"], "removeLabelIds": ["TRASH"]}])
@@ -256,7 +259,7 @@ class EntryPoints(World):
         self.g.meta = {"aa11bb": JUNK, "aa22cc": JUNK}
         # aa22cc was deleted by hand after it was archived: Gmail now has INBOX on it, but in Trash
         self.g.msg_labels = {"aa11bb": ["INBOX"], "aa22cc": ["INBOX", "TRASH"]}
-        cleanup.undo_action({"id": 7})
+        gmailops.undo_action({"id": 7})
         self.assertEqual([c[3] for c in self.g.changes("batchModify")],
                          [{"ids": ["aa11bb", "aa22cc"], "addLabelIds": ["INBOX"], "removeLabelIds": []}])
         rows = {p[1]: p[8] for _, p in self.db.said("INSERT INTO unified.msg")}   # id -> inbox
@@ -267,7 +270,7 @@ class EntryPoints(World):
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", [], ["INBOX"], ["aa11bb", "aa22cc"], "T0")])
         self.g.meta = {"aa11bb": JUNK, "aa22cc": JUNK}
         self.g.found = {"in:trash": [f"t{i}" for i in range(500)]}
-        cleanup.undo_action({"id": 7})
+        gmailops.undo_action({"id": 7})
         self.assertEqual([p for p in self.g.reads if p.startswith("/messages?")], [])
         self.assertEqual(sorted(p.split("?")[0] for p in self.g.reads), ["/messages/aa11bb", "/messages/aa22cc"])
 
@@ -275,8 +278,8 @@ class EntryPoints(World):
         many = [f"m{i}" for i in range(12)]
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", [], ["INBOX"], many, "T0")])
         self.g.meta = {i: JUNK for i in many}
-        with Patched(cleanup, UNDO_REFRESH=5):
-            cleanup.undo_action({"id": 7})
+        with Patched(MAIL, UNDO_REFRESH=5):
+            gmailops.undo_action({"id": 7})
         self.assertEqual(len([p for p in self.g.reads if p.startswith("/messages/")]), 5)
         # all are marked in the inbox at once, as the undo put INBOX back on them; only the first 5 are read back
         self.assertEqual(self.db.said("UPDATE unified.msg SET inbox")[0][1], (True, "acc1", many))
@@ -286,9 +289,9 @@ class EntryPoints(World):
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", [], ["INBOX"], many, "T0")])
         self.g.meta = {i: JUNK for i in many}
         jobs, spare = [], []
-        with Patched(cleanup, _background=lambda fn, *a: jobs.append((fn, a)),
+        with Patched(MAIL, _background=lambda fn, *a: jobs.append((fn, a)),
                      gmail_spare=lambda acc, **k: spare.append(acc) or True):
-            r = cleanup.undo_action({"id": 7})
+            r = gmailops.undo_action({"id": 7})
             self.assertEqual(r["restored"], 50)
             self.assertEqual([p for p in self.g.reads if p.startswith("/messages/")], [])   # nothing read yet
             self.assertEqual(len(jobs), 1)
@@ -302,8 +305,8 @@ class EntryPoints(World):
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", [], ["INBOX"], many, "T0")])
         self.g.meta = {i: JUNK for i in many}
         answers = iter([True, False])
-        with Patched(cleanup, gmail_spare=lambda acc, **k: next(answers)):
-            cleanup.undo_action({"id": 7})
+        with Patched(MAIL, gmail_spare=lambda acc, **k: next(answers)):
+            gmailops.undo_action({"id": 7})
         self.assertEqual(len([p for p in self.g.reads if p.startswith("/messages/")]), 20)
 
     def test_undo_read_back_is_capped_at_500_by_default(self):
@@ -314,19 +317,19 @@ class EntryPoints(World):
 
     def test_batch_with_a_sender_leaves_out_mail_the_history_says_is_someone_elses(self):
         self.db.on("SELECT id, from_addr FROM unified.msg", [("m1", JUNK), ("m2", BANK), ("m3", "x@y.org")])
-        self.assertEqual(cleanup._batch("acc1", ["m1", "m2", "m3", "m4"], add=["TRASH"], sender=JUNK), 2)
+        self.assertEqual(gmailops._batch("acc1", ["m1", "m2", "m3", "m4"], add=["TRASH"], sender=JUNK), 2)
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["m1", "m4"]])
 
     def test_new_mail_of_a_sender_protected_after_its_sort_was_set_up_is_left_alone(self):
         self.db.on("FROM unified.ai_sort", [(BANK, "keep news", "delete", 0), (ME, "keep news", "archive", 0)])
-        cleanup.ai_sort_new()
+        aisort.ai_sort_new()
         self.assertEqual(self.g.calls, [])
 
     def test_interrupted_sorts_of_protected_senders_are_not_resumed(self):
         started = []
         self.db.on("FROM unified.ai_sort WHERE", [(BANK, "r", "delete"), (ME, "r", "archive"), (JUNK, "r", "delete")])
-        with Patched(cleanup, start_ai_sort=lambda *a: started.append(a[0])):
-            cleanup.resume_ai_sorts()
+        with Patched(MAIL, start_ai_sort=lambda *a: started.append(a[0])):
+            aisort.resume_ai_sorts()
         self.assertEqual(started, [JUNK])
 
 
@@ -347,7 +350,7 @@ class InboxOrigin(World):
         for act, label in (("quarantine", "Label_Q"), ("unsub_quarantine", "Label_Q"), ("spam", "SPAM")):
             self.g.calls.clear()
             self.db.sql.clear()
-            cleanup.sender_action({"addr": JUNK, "action": act})
+            actions.sender_action({"addr": JUNK, "action": act})
             self.assertEqual(self.bodies(), [{"ids": ["aa11bb"], "addLabelIds": [label], "removeLabelIds": ["INBOX"]},
                                              {"ids": ["aa22cc"], "addLabelIds": [label], "removeLabelIds": []}], act)
             logged = [(p[2], p[3], p[4]) for _, p in self.db.said("INSERT INTO unified.action_log")]
@@ -357,29 +360,29 @@ class InboxOrigin(World):
         self.assertEqual([p[1] for _, p in self.db.said("INSERT INTO unified.quarantine_archived")], [])  # spam: none
 
     def test_quarantine_remembers_which_mail_was_archived(self):
-        cleanup.sender_action({"addr": JUNK, "action": "quarantine"})
+        actions.sender_action({"addr": JUNK, "action": "quarantine"})
         self.assertEqual([p for _, p in self.db.said("INSERT INTO unified.quarantine_archived")], [("acc1", ["aa22cc"])])
         self.assertEqual([p for _, p in self.db.said("DELETE FROM unified.quarantine_archived")], [("acc1", ["aa11bb"])])
 
     def test_a_plan_quarantine_is_split_too(self):
-        cleanup._plan_action("acc1", JUNK, "quarantine", {}, "", "Label_Q")
+        actions._plan_action("acc1", JUNK, "quarantine", {}, "", "Label_Q")
         self.assertEqual(self.bodies(), [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": ["INBOX"]},
                                          {"ids": ["aa22cc"], "addLabelIds": ["Label_Q"], "removeLabelIds": []}])
 
     def test_a_plan_quarantine_without_the_label_id_changes_nothing(self):
         # the caller always passes the label id; without one, Gmail must not be sent a null label
         with self.assertRaises(ValueError):
-            cleanup._plan_action("acc1", JUNK, "quarantine", {}, "", None)
+            actions._plan_action("acc1", JUNK, "quarantine", {}, "", None)
         self.assertEqual([c for c in self.g.calls if c[2] != "GET"], [])
 
     def test_a_sender_query_is_needed_for_an_existing_mail_change(self):
-        self.assertEqual(cleanup.actions._existing("delete", JUNK), cleanup.sender_query("delete", JUNK))
+        self.assertEqual(actions._existing("delete", JUNK), actions.sender_query("delete", JUNK))
         with self.assertRaises(ValueError):   # an action that changes no existing mail has no search to run
-            cleanup.actions._existing("keep", JUNK)
+            actions._existing("keep", JUNK)
 
     def test_undoing_the_archived_part_does_not_put_it_in_the_inbox(self):
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", ["Label_Q"], [], ["aa22cc"], "T0")])
-        cleanup.undo_action({"id": 8})
+        gmailops.undo_action({"id": 8})
         self.assertEqual(self.bodies(), [{"ids": ["aa22cc"], "addLabelIds": [], "removeLabelIds": ["Label_Q"]}])
 
     def test_release_puts_only_formerly_inbox_mail_back_in_the_inbox(self):
@@ -390,7 +393,7 @@ class InboxOrigin(World):
         self.db.on("SELECT id FROM unified.quarantine_archived", [("aa22cc",)])
         for req in ({"action": "release", "sender": JUNK}, {"action": "release", "all": True}):
             self.g.calls.clear()
-            r = cleanup.quarantine_action(req)
+            r = actions.quarantine_action(req)
             self.assertEqual(self.bodies(), [{"ids": ["aa11bb"], "addLabelIds": ["INBOX"], "removeLabelIds": ["Label_Q"]},
                                              {"ids": ["aa22cc"], "addLabelIds": [], "removeLabelIds": ["Label_Q"]}], req)
             self.assertIn("1 back in the inbox, 1 archived", r["results"][0]["note"])
@@ -403,15 +406,15 @@ class InboxOrigin(World):
         self.db.on("SELECT id, from_addr FROM unified.msg", [("aa11bb", JUNK), ("aa22cc", JUNK)])
         for act in ("release", "archive", "delete"):
             self.db.sql.clear()
-            cleanup.quarantine_action({"action": act, "sender": JUNK})
+            actions.quarantine_action({"action": act, "sender": JUNK})
             left = self.db.said("SET left_at = now()")
             self.assertEqual([p for _, p in left], [("acc1", ["aa11bb", "aa22cc"])], act)
             prune = self.db.said("DELETE FROM unified.quarantine_archived WHERE left_at <")
-            self.assertEqual([p for _, p in prune], [(cleanup.UNDO_DAYS,)], act)
+            self.assertEqual([p for _, p in prune], [(gmailops.UNDO_DAYS,)], act)
         # undoing the release puts them back in Quarantine: the entries count again
         self.db.sql.clear()
         self.db.on("UPDATE unified.action_log SET undo_started_at = now()", [("acc1", [], ["Label_Q"], ["aa22cc"], "T0")])
-        cleanup.undo_action({"id": 9})
+        gmailops.undo_action({"id": 9})
         self.assertEqual([p for _, p in self.db.said("SET left_at = NULL")], [("acc1", ["aa22cc"])])
 
     def test_only_mail_that_really_left_quarantine_is_stamped(self):
@@ -421,8 +424,8 @@ class InboxOrigin(World):
         self.g.found = {"labelIds=Label_Q": ["aa11bb", "aa22cc"]}
         self.g.meta = {"aa11bb": JUNK, "aa22cc": JUNK}
         self.db.on("SELECT id, from_addr FROM unified.msg", lambda p: [("aa22cc", BANK)] if "aa22cc" in p[1] else [])
-        with Patched(cleanup, senders_of=lambda acc, ids, budget=None: {i: JUNK for i in ids}):
-            cleanup.quarantine_action({"action": "delete", "sender": JUNK})
+        with Patched(MAIL, senders_of=lambda acc, ids, budget=None: {i: JUNK for i in ids}):
+            actions.quarantine_action({"action": "delete", "sender": JUNK})
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]])
         self.assertEqual([p for _, p in self.db.said("SET left_at = now()")], [("acc1", ["aa11bb"])])
 
@@ -431,7 +434,7 @@ class InboxOrigin(World):
         self.g.found["from:"] = ["aa11bb", "aa22cc", "aa33dd", "aa44ee"]
         self.g.inbox = {"aa11bb"}                                   # everything else is archived
         self.g.meta = {"aa11bb": JUNK, "aa22cc": JUNK, "aa33dd": f'"{JUNK}" <{BANK}>', "aa44ee": f'"{JUNK}" <x@y.org>'}
-        r = cleanup.sender_action({"addr": JUNK, "action": "quarantine"})
+        r = actions.sender_action({"addr": JUNK, "action": "quarantine"})
         self.assertEqual(self.bodies(), [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": ["INBOX"]},
                                          {"ids": ["aa22cc"], "addLabelIds": ["Label_Q"], "removeLabelIds": []}])
         note = r["results"][0]["note"]
@@ -444,7 +447,7 @@ class InboxOrigin(World):
         self.db.on("SELECT account_id, id, subject", [("acc1", "aa11bb", "Sale", ""), ("acc1", "aa22cc", "Sale", "")])
         self.acc.accs = self.acc.accs[:1]
         with Patched(ai, classify=lambda rule, items: [False] * len(items)):
-            cleanup._ai_sort_existing(JUNK, "keep receipts", "quarantine")
+            aisort._ai_sort_existing(JUNK, "keep receipts", "quarantine")
         self.assertEqual([p[1] for _, p in self.db.said("INSERT INTO unified.action_log")],
                          [f"AI sort {JUNK} (in the inbox)", f"AI sort {JUNK} (already archived)"])
         self.assertEqual(self.bodies(), [{"ids": ["aa11bb"], "addLabelIds": ["Label_Q"], "removeLabelIds": ["INBOX"]},
@@ -461,21 +464,21 @@ class UnlinkedAccounts(World):
         self.g.meta = {"aa11bb": JUNK, "aa22cc": JUNK}
 
     def test_delete_preview_and_plan_skip_an_unlinked_account(self):
-        r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+        r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertEqual([(x["email"], x["ok"]) for x in r["results"]], [(ME, True)])
-        p = cleanup.preview({"addr": JUNK, "action": "delete"})
+        p = actions.preview({"addr": JUNK, "action": "delete"})
         self.assertEqual([a["id"] for a in p["steps"][0]["accounts"]], ["acc1"])
-        r = cleanup.apply_plan({"addr": JUNK, "groups": [], "default": "archive"})
+        r = actions.apply_plan({"addr": JUNK, "groups": [], "default": "archive"})
         self.assertEqual([x["email"] for x in r["results"]], [ME])
 
     def test_protect_marks_no_newsletter_row_for_an_unlinked_account(self):
-        cleanup.sender_action({"addr": JUNK, "action": "protect"})
+        actions.sender_action({"addr": JUNK, "action": "protect"})
         marked = [p[3] for _, p in self.db.said('INSERT INTO "Newsletter"')]
         self.assertIn("acc1", marked)
         self.assertNotIn("acc-gone", marked)   # acc2 may be marked too: protect put a never-spam filter there
 
     def test_the_cleanup_list_reads_only_linked_accounts(self):
-        cleanup.senders({})
+        actions.senders({})
         sql, params = self.db.said("FROM unified.msg WHERE ts >")[0]
         self.assertIn("account_id = ANY(%s)", sql)
         self.assertIn(["acc1", "acc2"], list(params))
@@ -502,33 +505,33 @@ class LookupBudget(World):
             if path.startswith("/messages/") and method == "GET":
                 read.append(path)
             return real(acc, path, method, body)
-        with Patched(cleanup, gmail=gmail):
-            r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+        with Patched(MAIL, gmail=gmail):
+            r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertEqual(len(read), 2)
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa0001", "aa0002"]])
         self.assertTrue(r["partial"])
         self.assertIn("3 not done yet", r["results"][0]["note"])
         self.assertIn("run it again", r["results"][0]["note"])
-        r = cleanup.sender_action({"addr": JUNK, "action": "star"})   # no look-ups needed: not partial
+        r = actions.sender_action({"addr": JUNK, "action": "star"})   # no look-ups needed: not partial
         self.assertFalse(r["partial"])
 
     def test_a_partly_done_delete_keeps_the_local_history_so_run_it_again_finds_the_account(self):
         for act in ("delete", "block", "spam", "unsub_delete"):
             self.db.sql.clear()
             self.db.seen.clear()   # each starts with no sender read yet
-            r = cleanup.sender_action({"addr": JUNK, "action": act})
+            r = actions.sender_action({"addr": JUNK, "action": act})
             self.assertTrue(r["partial"], act)
             self.assertEqual(self.db.said("DELETE FROM unified.msg"), [], act)
         with Patched(__import__("gmailops"), BULK_LOOKUPS=100):   # everything looked up: the history goes
             self.db.sql.clear()
-            r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+            r = actions.sender_action({"addr": JUNK, "action": "delete"})
             self.assertFalse(r["partial"])
             self.assertEqual(len(self.db.said("DELETE FROM unified.msg")), 1)
 
     def test_quarantine_delete_keeps_to_the_budget_too(self):
         self.g.found = {"labelIds=Label_Q": ["aa0001", "aa0002", "aa0003"]}
         self.acc.accs = self.acc.accs[:1]
-        r = cleanup.quarantine_action({"action": "delete", "all": True})
+        r = actions.quarantine_action({"action": "delete", "all": True})
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa0001", "aa0002"]])
         self.assertTrue(r["partial"])
         self.assertIn("1 not done yet", r["results"][0]["note"])
@@ -548,9 +551,9 @@ class LookupBudget(World):
                 real.found["from:"] = [i for i in real.found["from:"] if i not in body["ids"]]
             return r
         runs = []
-        with Patched(cleanup, gmail=gmail):
+        with Patched(MAIL, gmail=gmail):
             for _ in range(4):
-                runs.append(cleanup.sender_action({"addr": JUNK, "action": "delete"}))
+                runs.append(actions.sender_action({"addr": JUNK, "action": "delete"}))
                 if not runs[-1]["partial"]:
                     break
         self.assertEqual(self.g.found["from:"], others)                 # all of the real sender's mail is in Trash
@@ -564,19 +567,19 @@ class LookupBudget(World):
             if path.startswith("/messages/") and method == "GET":
                 raise RuntimeError(f"Gmail GET {path}: 429 Too Many Requests")
             return real(acc, path, method, body)
-        return Patched(cleanup, gmail=gmail)
+        return Patched(MAIL, gmail=gmail)
 
     def test_a_run_that_gets_nowhere_says_why_instead_of_run_it_again(self):
         self.acc.accs = self.acc.accs[:1]
         with self.refusing_reads():                                       # Gmail answers no metadata read
-            r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+            r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertFalse(r["partial"])
         note = r["results"][0]["note"]
         self.assertNotIn("run it again", note)
         self.assertIn("5 not done: Gmail did not return their senders", note)   # 2 refused, 3 over the budget
         self.g.found = {"labelIds=Label_Q": ["ee0001", "ee0002", "ee0003"]}
         with self.refusing_reads():
-            r = cleanup.quarantine_action({"action": "delete", "all": True})
+            r = actions.quarantine_action({"action": "delete", "all": True})
         self.assertFalse(r["partial"])
         self.assertIn("3 not done: Gmail did not return their senders", r["results"][0]["note"])
 
@@ -587,12 +590,12 @@ class LookupBudget(World):
         self.g.found = {"from:": ["ab0001", "ab0002"]}
         self.g.meta = {i: JUNK for i in ("ab0001", "ab0002")}
         with self.refusing_reads():
-            r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+            r = actions.sender_action({"addr": JUNK, "action": "delete"})
         note = r["results"][0]["note"]
         self.assertNotIn("someone else", note)
         self.assertIn("2 not done", note)
         self.assertEqual(self.db.seen, {})
-        r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+        r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["ab0001", "ab0002"]])
         self.assertNotIn("not done", r["results"][0]["note"])
 
@@ -609,8 +612,8 @@ class LookupBudget(World):
 
         def gmail(acc, path, method="GET", body=None, retry=True):
             raise errors[path.split("?")[0].rsplit("/", 1)[-1]]
-        with Patched(cleanup, gmail=gmail):
-            who = cleanup.senders_of("acc1", sorted(errors))
+        with Patched(MAIL, gmail=gmail):
+            who = gmailops.senders_of("acc1", sorted(errors))
         self.assertEqual(who, {"ab0001": None, "ab0002": None, "ab0003": None})
         self.assertEqual(self.db.seen, {("acc1", "ab0001"): None, ("acc1", "ab0002"): None, ("acc1", "ab0003"): None})
 
@@ -618,7 +621,7 @@ class LookupBudget(World):
         self.acc.accs = self.acc.accs[:1]
         self.g.found = {"from:": ["ab0001", "ab0002"]}
         self.g.meta = {"ab0001": JUNK}                                    # ab0002: Gmail says 404
-        r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+        r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["ab0001"]])
         self.assertIn("1 sent by someone else (or sender unknown) left alone", r["results"][0]["note"])
         self.assertFalse(r["partial"])
@@ -633,8 +636,8 @@ class LookupBudget(World):
             if path.startswith("/messages/") and method == "GET":
                 read.append(acc)
             return real(acc, path, method, body)
-        with Patched(gmailops, BULK_LOOKUPS=4), Patched(cleanup, gmail=gmail):
-            r = cleanup.sender_action({"addr": JUNK, "action": "delete"})
+        with Patched(gmailops, BULK_LOOKUPS=4), Patched(MAIL, gmail=gmail):
+            r = actions.sender_action({"addr": JUNK, "action": "delete"})
         self.assertEqual((read.count("acc1"), read.count("acc2")), (2, 2))   # not 4 and 0
         self.assertTrue(r["partial"])
 
@@ -655,7 +658,7 @@ class Quarantine(World):
         return [c[3]["ids"] for c in self.g.changes("batchModify") if "TRASH" in c[3]["addLabelIds"]]
 
     def test_delete_all_leaves_protected_own_and_unknown_senders_in_quarantine(self):
-        r = cleanup.quarantine_action({"action": "delete", "all": True})
+        r = actions.quarantine_action({"action": "delete", "all": True})
         self.assertEqual(self.trashed(), [["aaaa01"]])
         note = next(x["note"] for x in r["results"] if x["email"] == ME)
         self.assertIn("1 moved to Trash", note)
@@ -665,7 +668,7 @@ class Quarantine(World):
         # a From with no address is stored as "unknown" in the local history: that is a sender that cannot be told,
         # not a sender called "unknown", so Delete all leaves it as it leaves mail Gmail cannot say the sender of
         self.db.on("SELECT id, from_addr FROM unified.msg", [("aaaa01", JUNK), ("bbbb02", "unknown"), ("cccc03", ME)])
-        r = cleanup.quarantine_action({"action": "delete", "all": True})
+        r = actions.quarantine_action({"action": "delete", "all": True})
         self.assertEqual(self.trashed(), [["aaaa01"]])
         self.assertIn("4 left in Quarantine", r["results"][0]["note"])
 
@@ -678,15 +681,15 @@ class Quarantine(World):
 
     def test_delete_chosen_messages_is_held_to_the_same_rule(self):
         items = [{"account": "acc1", "id": i} for i in ("aaaa01", "bbbb02", "cccc03", "dddd04", "eeee05")]
-        cleanup.quarantine_action({"action": "delete", "items": items})
+        actions.quarantine_action({"action": "delete", "items": items})
         self.assertEqual(self.trashed(), [["aaaa01"]])
 
     def test_delete_by_sender_is_refused_for_protected_and_own_and_checks_each_message(self):
         for who in REFUSED:
             with self.assertRaises(PermissionError):
-                cleanup.quarantine_action({"action": "delete", "sender": who})
+                actions.quarantine_action({"action": "delete", "sender": who})
         self.assertEqual(self.g.calls, [])
-        cleanup.quarantine_action({"action": "delete", "sender": JUNK})   # Gmail's from: search returned b2 too
+        actions.quarantine_action({"action": "delete", "sender": JUNK})   # Gmail's from: search returned b2 too
         self.assertEqual(self.trashed(), [["aaaa01"]])
 
     def test_one_senders_action_leaves_mail_gmails_search_matched_from_other_senders(self):
@@ -696,26 +699,26 @@ class Quarantine(World):
         self.g.meta = {"abcd07": f'"{JUNK}" <other@else.org>'}   # e5 cannot be read: unknown
         for act in ("delete", "archive", "release"):
             self.g.calls.clear()
-            r = cleanup.quarantine_action({"action": act, "sender": JUNK})
+            r = actions.quarantine_action({"action": act, "sender": JUNK})
             self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aaaa01"]], act)
             self.assertIn("3 from another sender (or sender unknown) left in Quarantine", r["results"][0]["note"], act)
 
     def test_the_sender_is_an_address_never_a_search(self):
         with self.assertRaises(ValueError):
-            cleanup.quarantine_action({"action": "delete", "sender": "x@y.com OR from:alerts@bank.com"})
+            actions.quarantine_action({"action": "delete", "sender": "x@y.com OR from:alerts@bank.com"})
 
     def test_malformed_chosen_items_are_refused_not_crashed_on(self):
         for items in (["aaaa01"], [5, None], [{"account": ["acc1"], "id": "aaaa01"}], [{"account": "acc1", "id": 123456}],
                       [{"account": "acc1", "id": "aaaa01/trash"}], "aaaa01", {"account": "acc1", "id": "aaaa01"}):
             with self.assertRaises(ValueError, msg=items):
-                cleanup.quarantine_action({"action": "delete", "items": items})
+                actions.quarantine_action({"action": "delete", "items": items})
         self.assertEqual(self.g.calls, [])
 
     def test_chosen_messages_must_really_carry_the_quarantine_label(self):
         self.g.found["labelIds=Label_Q"] = ["aaaa01", "bbbb02"]          # what Gmail says is in Quarantine right now
         self.db.on("SELECT id, from_addr FROM unified.msg", [("aaaa01", JUNK), ("ffff06", JUNK), ("abcd07", JUNK)])
         items = [{"account": "acc1", "id": i} for i in ("aaaa01", "ffff06", "abcd07", "aaaa01")]   # an inbox message too
-        r = cleanup.quarantine_action({"action": "delete", "items": items})
+        r = actions.quarantine_action({"action": "delete", "items": items})
         self.assertEqual(self.trashed(), [["aaaa01"]])
         self.assertEqual(self.db.said("INSERT INTO unified.action_log")[0][1][4], ["aaaa01"])
         note = r["results"][0]["note"]
@@ -723,17 +726,17 @@ class Quarantine(World):
         self.assertIn("2 not in Quarantine, left alone", note)
         for act in ("archive", "release"):     # a release would otherwise put any message back in the inbox
             self.g.calls.clear()
-            r = cleanup.quarantine_action({"action": act, "items": [{"account": "acc1", "id": "ffff06"}]})
+            r = actions.quarantine_action({"action": act, "items": [{"account": "acc1", "id": "ffff06"}]})
             self.assertEqual(self.g.changes("batchModify"), [], act)
             self.assertEqual([(x["ok"], "1 not in Quarantine" in x["note"]) for x in r["results"]], [(False, True)])
 
     def test_chosen_messages_of_an_unlinked_account_or_without_a_label_are_refused_with_a_count(self):
-        r = cleanup.quarantine_action({"action": "delete", "items": [{"account": "acc9", "id": "aaaa01"},
+        r = actions.quarantine_action({"action": "delete", "items": [{"account": "acc9", "id": "aaaa01"},
                                                                      {"account": "acc9", "id": "bbbb02"}]})
         self.assertEqual(self.g.calls, [])
         self.assertEqual([x["note"] for x in r["results"]], ["2 not acted on: not a linked account"])
-        with Patched(cleanup, label_id=lambda a, name, create=True: None):   # no Quarantine label in this account
-            r = cleanup.quarantine_action({"action": "release", "items": [{"account": "acc1", "id": "aaaa01"}]})
+        with Patched(MAIL, label_id=lambda a, name, create=True: None):   # no Quarantine label in this account
+            r = actions.quarantine_action({"action": "release", "items": [{"account": "acc1", "id": "aaaa01"}]})
         self.assertEqual(self.g.calls, [])
         self.assertIn("1 not in Quarantine", r["results"][0]["note"])
 
@@ -743,18 +746,18 @@ class Quarantine(World):
         self.g.found = {"labelIds=Label_Q": list(metas)}
         with Patched(actions, meta=lambda a, i: {"fromAddr": metas[i], "from": "x", "account": a["id"], "email": a["email"],
                                                  "id": i, "ts": 1}):
-            d = cleanup.quarantine_list()
+            d = actions.quarantine_list()
         self.assertEqual({g["addr"]: g["actionable"] for g in d["senders"]},
                          {JUNK: True, "": False, '"odd local"@x.com': False})
 
     def test_all_must_be_json_true_not_a_truthy_string(self):
         for bad in ("false", "0", 1, "yes"):
             with self.assertRaises(ValueError, msg=repr(bad)):
-                cleanup.quarantine_action({"action": "delete", "all": bad})
+                actions.quarantine_action({"action": "delete", "all": bad})
         self.assertEqual(self.g.changes("batchModify"), [])
 
     def test_archive_and_release_still_work_for_everything(self):
-        cleanup.quarantine_action({"action": "release", "all": True})
+        actions.quarantine_action({"action": "release", "all": True})
         self.assertEqual([len(c[3]["ids"]) for c in self.g.changes("batchModify")], [5])
 
 
@@ -770,17 +773,17 @@ class TrashFallback(World):
                 real.calls.append((acc, path, method, body))
                 raise RuntimeError(error)
             return real(acc, path, method, body)
-        return Patched(cleanup, gmail=gmail)
+        return Patched(MAIL, gmail=gmail)
 
     def test_a_rate_limit_is_raised_not_fallen_back_on(self):
         with self.refuse("Gmail POST /messages/batchModify: 429 Too many requests"):
             with self.assertRaises(RuntimeError):
-                cleanup._batch("acc1", ["aa11bb", "aa22cc"], add=["TRASH"], remove=["Label_Q"])
+                gmailops._batch("acc1", ["aa11bb", "aa22cc"], add=["TRASH"], remove=["Label_Q"])
         self.assertEqual(self.g.changes("/trash"), [])
 
     def test_the_trash_refusal_trashes_one_by_one_and_still_removes_the_quarantine_label(self):
         with self.refuse("Gmail POST /messages/batchModify: 400 Invalid label: TRASH"):
-            cleanup._batch("acc1", ["aa11bb", "aa22cc"], add=["TRASH"], remove=["Label_Q"])
+            gmailops._batch("acc1", ["aa11bb", "aa22cc"], add=["TRASH"], remove=["Label_Q"])
         self.assertEqual([c[1] for c in self.g.changes("/trash")], ["/messages/aa11bb/trash", "/messages/aa22cc/trash"])
         self.assertEqual(self.g.changes("batchModify")[-1][3],
                          {"ids": ["aa11bb", "aa22cc"], "addLabelIds": [], "removeLabelIds": ["Label_Q"]})
@@ -793,8 +796,8 @@ class TrashFallback(World):
                 real.calls.append((acc, path, method, body))
                 raise RuntimeError("Gmail POST /messages/batchModify: 400 Invalid label: TRASH")
             return real(acc, path, method, body)
-        with Patched(cleanup, gmail=gmail):
-            cleanup._batch("acc1", ["aa11bb", "aa22cc"], add=["INBOX"], remove=["TRASH"], record=False)
+        with Patched(MAIL, gmail=gmail):
+            gmailops._batch("acc1", ["aa11bb", "aa22cc"], add=["INBOX"], remove=["TRASH"], record=False)
         self.assertEqual([c[1] for c in self.g.changes("/untrash")],
                          ["/messages/aa11bb/untrash", "/messages/aa22cc/untrash"])
         self.assertEqual(self.g.changes("/trash"), [])
@@ -809,8 +812,8 @@ class TrashFallback(World):
                 real.calls.append((acc, path, method, body))
                 raise RuntimeError("Gmail POST /messages/batchModify: 400 Invalid label: Label_Q")
             return real(acc, path, method, body)
-        with Patched(cleanup, gmail=gmail), self.assertRaises(RuntimeError):
-            cleanup._batch("acc1", ["aa11bb"], add=["STARRED"], remove=["Label_Q"])
+        with Patched(MAIL, gmail=gmail), self.assertRaises(RuntimeError):
+            gmailops._batch("acc1", ["aa11bb"], add=["STARRED"], remove=["Label_Q"])
         self.assertEqual(self.g.changes("trash"), [])
 
 
@@ -831,13 +834,13 @@ class JudgedOnce(World):
         verdicts = iter([[True], [False]])                 # kept at 10:00, "drop" if asked again at 10:15
         asked = []
         with Patched(ai, classify=lambda rule, items: asked.append(items) or next(verdicts)[:len(items)]):
-            cleanup._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb")])
-            cleanup._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb")])
+            aisort._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb")])
+            aisort._ai_sort_ids(JUNK, "keep receipts", "delete", [(a1, "aa11bb")])
         self.assertEqual(self.g.changes("batchModify"), [])
         self.assertEqual([len(x) for x in asked if x], [1])   # asked once
         with Patched(ai, classify=lambda rule, items: [False] * len(items)):   # a new rule judges afresh
             self.db.on("FROM unified.ai_sort WHERE addr", [("keep invoices", "delete")])
-            cleanup._ai_sort_ids(JUNK, "keep invoices", "delete", [(a1, "aa11bb")])
+            aisort._ai_sort_ids(JUNK, "keep invoices", "delete", [(a1, "aa11bb")])
         self.assertEqual([c[3]["ids"] for c in self.g.changes("batchModify")], [["aa11bb"]])
 
 
@@ -850,8 +853,8 @@ class QuarantineBadge(World):
                 real.reads.append(path)
                 return {"messagesTotal": {"acc1": 3, "acc2": 4}[acc]}
             return real(acc, path, method, body)
-        with Patched(cleanup, gmail=gmail):
-            self.assertEqual(cleanup.quarantine_count(), {"total": 7})
+        with Patched(MAIL, gmail=gmail):
+            self.assertEqual(actions.quarantine_count(), {"total": 7})
         self.assertEqual(self.g.reads, ["/labels/Label_Q", "/labels/Label_Q"])
 
     def test_page_start_asks_only_for_the_count(self):

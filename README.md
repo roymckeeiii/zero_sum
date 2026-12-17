@@ -480,10 +480,11 @@ stays at the tested release until `check_upstream.py` has been run against the n
 ## Development
 
 One Python process, standard library HTTP server, no framework. `app.py` (routes, sign-in gate, background jobs),
-`core.py` (database, tokens, Gmail calls), `izdb.py` (the Inbox Zero schema contract), `guard.py` (input validation,
-protected senders), `collector.py` (mail metadata), `gmailops.py` (filters, bulk label changes, undo journal),
-`actions.py` (sender actions, quarantine, plans, previews), `aisort.py` and `ai.py` (AI), `inbox.py`, `analytics.py`,
-`rulesync.py`, `access.py`. `cleanup.py` is only a facade over the five modules it was split into.
+`core.py` (small shared helpers, re-exporting the next three), `database.py` (Postgres pool, schema, log),
+`mailclient.py` (linked accounts, tokens, Gmail calls), `settings.py` (environment settings), `izdb.py` (the Inbox Zero
+schema contract), `guard.py` (input validation, protected senders), `collector.py` (mail metadata), `gmailops.py`
+(filters, bulk label changes, undo journal), `actions.py` (sender actions, quarantine, plans, previews), `aisort.py` and
+`ai.py` (AI), `inbox.py`, `mailmeta.py` (one message as the page shows it), `analytics.py`, `rulesync.py`, `access.py`.
 
 ```sh
 pip install cryptography==43.0.3 "psycopg[binary]==3.2.3"

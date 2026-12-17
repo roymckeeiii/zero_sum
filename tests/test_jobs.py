@@ -6,7 +6,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import app, core  # noqa: E402
+import app, core, database  # noqa: E402
 from fakes import Db, Patched  # noqa: E402
 
 
@@ -111,8 +111,8 @@ class CollectNow(unittest.TestCase):
 class LogAndSettings(unittest.TestCase):
     def test_log_writes_the_line_and_prunes_old_ones(self):
         db, out = Db(), io.StringIO()
-        with Patched(core, db=db), contextlib.redirect_stdout(out):
-            core.log("collect-error", "y" * 3000, "me@x.com")
+        with Patched(database, db=db), contextlib.redirect_stdout(out):
+            database.log("collect-error", "y" * 3000, "me@x.com")
         (_sql, params), = db.said("INSERT INTO unified.log")
         self.assertEqual(params[:2], ("collect-error", "me@x.com"))
         self.assertEqual(len(params[2]), 2000)
@@ -126,20 +126,20 @@ class LogAndSettings(unittest.TestCase):
 
             def __exit__(self, *a):
                 return False
-        with Patched(core, db=Down), contextlib.redirect_stdout(io.StringIO()) as out:
-            core.log("job-error", "boom")   # no exception
+        with Patched(database, db=Down), contextlib.redirect_stdout(io.StringIO()) as out:
+            database.log("job-error", "boom")   # no exception
         self.assertIn("[job-error] - boom", out.getvalue())
 
     def test_settings_round_trip_through_one_upsert(self):
         db = Db()
-        with Patched(core, db=db):
-            core.set_setting("rules_auto", 1)
+        with Patched(database, db=db):
+            database.set_setting("rules_auto", 1)
             (sql, params), = db.said("INSERT INTO unified.settings")
             self.assertIn("ON CONFLICT (k) DO UPDATE", sql)
             self.assertEqual(params, ("rules_auto", "1"))   # stored as text
-            self.assertEqual(core.setting("missing", "dflt"), "dflt")
+            self.assertEqual(database.setting("missing", "dflt"), "dflt")
             db.on("SELECT v FROM unified.settings", [("1",)])
-            self.assertEqual(core.setting("rules_auto"), "1")
+            self.assertEqual(database.setting("rules_auto"), "1")
 
 
 if __name__ == "__main__":

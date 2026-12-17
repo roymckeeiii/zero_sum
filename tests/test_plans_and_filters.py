@@ -8,8 +8,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import ai, cleanup, gmailops, guard  # noqa: E402
+import actions, ai, aisort, collector, gmailops, guard  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
+
+# the modules a sender action runs through; a stand-in is set in each of them that has the name
+MAIL = (guard, collector, gmailops, aisort, actions)
 
 
 class AnalyzePicksPlannableSenders(unittest.TestCase):
@@ -49,10 +52,10 @@ class MultiSenderFilters(unittest.TestCase):
         db.on("SELECT DISTINCT account_id FROM unified.msg", [("acc1",)]).on("DISTINCT ON (account_id)", [])
         g.filters["acc1"] = [{"id": "H1", "criteria": {"from": f"{S} OR news@other.com"},
                               "action": {"addLabelIds": ["TRASH"]}}]   # made by hand in Gmail
-        with Patched(cleanup, db=db, gmail=g, ACC=acc, log=lambda *a, **k: None,
+        with Patched(MAIL, db=db, gmail=g, ACC=acc, log=lambda *a, **k: None,
                      gmail_list=lambda a, path, key, limit: g(a, path).get(key, []),
                      label_id=lambda a, n, create=True: "Label_Q"):
-            r = cleanup.sender_action({"addr": S, "action": "protect"})
+            r = actions.sender_action({"addr": S, "action": "protect"})
         self.assertIn("not made by Zero Sum", r["results"][0]["note"])
 
 

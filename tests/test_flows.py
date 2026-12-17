@@ -16,7 +16,7 @@ os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 from cryptography.hazmat.primitives import hashes  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import padding, rsa  # noqa: E402
 
-import access, actions, ai, aisort, analytics, app, collector, core, gmailops, guard, inbox  # noqa: E402
+import access, actions, ai, aisort, analytics, app, collector, database, gmailops, guard, inbox, mailclient, mailmeta  # noqa: E402
 from fakes import Accounts, Db, Patched, Result  # noqa: E402
 
 ME, TWO, EVE = "me@x.com", "two@x.com", "eve@x.com"
@@ -26,7 +26,7 @@ NOW = int(time.time())
 
 
 class Mailbox:
-    """core.gmail() stand-in that keeps state: messages per account with label sets that batchModify and
+    """mailclient.gmail() stand-in that keeps state: messages per account with label sets that batchModify and
     threads/modify really change, searched by the operators these flows use; user labels; filters. An operator the
     fake does not know fails the test instead of matching everything."""
 
@@ -393,15 +393,15 @@ class Flow(unittest.TestCase):
             Patched(access, ENABLED=True, TEAM=TEAM, AUD=AUD, _keys={}, _fetched=0.0, _retry_at=0.0,
                     _fetch_keys=lambda: {"k1": pub}),
             Patched(app, ALLOWED={ME}, HEADER_TRUST=False),
-            Patched(core, _labels={}),
-            Patched(inbox, _meta={}),
+            Patched(mailclient, _labels={}),
+            Patched((inbox, mailmeta), _meta={}),
             Patched(ai, KEY="test-key", _sleep=lambda s: None, _running={"busy": False, "done": 0, "total": 0,
                                                                             "error": None},
                     utc_day=lambda: "2026-12-08"),   # one day for the whole flow, even one that runs over midnight UTC
             Patched(ai.urllib.request, urlopen=self.ai),
             Patched(gmailops, gmail_spare=lambda *a, **k: True, _background=lambda fn, *a: fn(*a)),
         ]
-        for mod in (core, guard, inbox, collector, gmailops, actions, ai, aisort, analytics):
+        for mod in (database, mailclient, guard, inbox, mailmeta, collector, gmailops, actions, ai, aisort, analytics):
             names = {k: v for k, v in dict(db=self.db, gmail=self.g, ACC=self.acc,
                                            log=lambda kind, msg, account=None: self.db.logs.append((kind, msg))).items()
                      if k in vars(mod)}

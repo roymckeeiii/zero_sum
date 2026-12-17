@@ -412,21 +412,36 @@ def _restore(c: Any, account_id: str, rule_id: str, rule: Rule, actions: list[Ac
                 insert=not exists, lids={}, action_account=action_account)
 
 
-def _sync_account(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str, Rule], incl: Included, apply: bool,
-                  allow: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    allow = allow or {"keys": set(), "budget": 0, "removals": True, "outbound": {}}
-    ops: list[dict[str, Any]] = []
-    # (op, master rule id, target rule id, rule, actions, digest, adopted)
-    writes: list[tuple[str, str, str, Rule, list[Action], str, bool]] = []
-    # (op, master rule id, target rule id, its backup, why)
-    removals: list[tuple[str, str, str, tuple[int, Rule, list[Action]] | None, str]] = []
-    with db() as c:  # read only
-        trules = load_rules(c, acc["id"])
+Backup = tuple[int, Rule, list[Action]]
+# (op, master rule id, target rule id, rule, actions, digest, adopted)
+Write = tuple[str, str, str, Rule, list[Action], str, bool]
+# (op, master rule id, target rule id, its backup, why)
+Removal = tuple[str, str, str, Backup | None, str]
+# {master rule id: (target rule id, digest, adopted)}
+RuleMap = dict[str, tuple[str, str, bool]]
+
+
+def _read_account(acc_id: str, mrules: dict[str, Rule], incl: Included
+                  ) -> tuple[dict[str, Rule], RuleMap, dict[str, Backup]]:
+    """One account's side of a sync, read only: its rules, its copies of master rules, and (when any copy is about to
+    go) the backups saved when its own rules were adopted."""
+    with db() as c:
+        trules = load_rules(c, acc_id)
         rmap = {m: (t, h, bool(ad)) for m, t, h, ad in c.execute(
             "SELECT master_rule_id, target_rule_id, hash, adopted FROM unified.rule_map WHERE account_id = %s",
-            (acc["id"],)).fetchall()}
-        backups = _adopted_backups(c, acc["id"]) if any(m not in mrules or (m, acc["id"]) not in incl
-                                                        for m in rmap) else {}
+            (acc_id,)).fetchall()}
+        backups = _adopted_backups(c, acc_id) if any(m not in mrules or (m, acc_id) not in incl
+                                                     for m in rmap) else {}
+    return trules, rmap, backups
+
+
+def _plan_copies(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str, Rule], incl: Included,
+                 trules: dict[str, Rule], rmap: RuleMap, allow: dict[str, Any]
+                 ) -> tuple[list[dict[str, Any]], list[Write]]:
+    """The master rules ticked for this account, compared with their copies there: what to report and what to write
+    (create, adopt, update, stop-sending). Reads and writes nothing."""
+    ops: list[dict[str, Any]] = []
+    writes: list[Write] = []
     mapped_targets = {v[0] for v in rmap.values()}
     for mid, r in mrules.items():
         if (mid, acc["id"]) not in incl:
@@ -476,7 +491,16 @@ def _sync_account(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str,
                     + (f" ({'; '.join(dest)})" if dest else "")})
         writes.append((op, mid, target, r, actions, h, adopted))
         mapped_targets.add(target)
-    # copies whose master rule is gone or is no longer ticked for this account
+    return ops, writes
+
+
+def _plan_removals(acc: dict[str, Any], mrules: dict[str, Rule], incl: Included, trules: dict[str, Rule],
+                   rmap: RuleMap, backups: dict[str, Backup], apply: bool, allow: dict[str, Any]
+                   ) -> tuple[list[dict[str, Any]], list[Removal]]:
+    """Copies whose master rule is gone or is no longer ticked for this account: what to report, and what to delete,
+    restore or detach. A delete takes one from allow["budget"] when it is not confirmed. Reads and writes nothing."""
+    ops: list[dict[str, Any]] = []
+    removals: list[Removal] = []
     for mid, (target, _, adopted) in rmap.items():
         if mid in mrules and (mid, acc["id"]) in incl:
             continue
@@ -512,12 +536,11 @@ def _sync_account(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str,
         ops.append(o)
         if o["op"] != "held":
             removals.append((o["op"], mid, target, b, why))
-    if apply:
-        for o in ops:
-            if o["op"] == "held":
-                log("rules-pending", f"{o['rule']}: {o['detail']}", acc["email"])
-    if not apply or not (writes or removals):
-        return ops
+    return ops, removals
+
+
+def _write_account(acc: dict[str, Any], writes: list[Write], removals: list[Removal]) -> None:
+    """Carry out a planned sync in one account."""
     # Gmail first, with no transaction open: label ids for every LABEL action about to be written (created if missing)
     lids: dict[str, str | None] = {}
     for w in writes:
@@ -553,6 +576,24 @@ def _sync_account(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str,
             c.execute("DELETE FROM unified.rule_map WHERE master_rule_id = %s AND account_id = %s", (mid, acc["id"]))
         _prune_backups(c)
         c.commit()
+
+
+def _sync_account(master: dict[str, Any], acc: dict[str, Any], mrules: dict[str, Rule], incl: Included, apply: bool,
+                  allow: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """Plan (apply=False) or run the sync of one account in three steps: read both sides, work out the differences,
+    write."""
+    allow = allow or {"keys": set(), "budget": 0, "removals": True, "outbound": {}}
+    trules, rmap, backups = _read_account(acc["id"], mrules, incl)
+    ops, writes = _plan_copies(master, acc, mrules, incl, trules, rmap, allow)
+    gone, removals = _plan_removals(acc, mrules, incl, trules, rmap, backups, apply, allow)
+    ops += gone
+    if apply:
+        for o in ops:
+            if o["op"] == "held":
+                log("rules-pending", f"{o['rule']}: {o['detail']}", acc["email"])
+    if not apply or not (writes or removals):
+        return ops
+    _write_account(acc, writes, removals)
     for o in ops:
         if o["op"] not in ("error", "held", "outbound"):  # stop-sending is logged
             log("rules", f"{o['op']} {o['rule']}" + (" (its previous version is saved in unified.rule_backup)"

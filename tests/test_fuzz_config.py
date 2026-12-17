@@ -107,7 +107,7 @@ NUMBERS = {
     "SENDER_WAIT": ("gmailops", "SENDER_WAIT", 0.0, 3600.0, float),
     "BULK_LOOKUPS": ("gmailops", "BULK_LOOKUPS", 0, 100000, int),
     "RULES_AUTO_MAX_DELETES": ("rulesync", "AUTO_MAX_DELETES", 0, 1000, int),
-    "DB_POOL_SIZE": ("core", "POOL_DB.size", 1, 1000, int),
+    "DB_POOL_SIZE": ("database", "POOL_DB.size", 1, 1000, int),
 }
 # Run in a child process: it imports the module that reads a setting again for every value (with only that setting
 # changed), and reports what the module kept or the sentence the app stopped with.

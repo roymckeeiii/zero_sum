@@ -14,30 +14,21 @@ order across accounts: nothing older than the oldest candidate of an account tha
 those messages are held back in the page token (`next`, with each account's Gmail nextPageToken) and come first on
 "load more". An account that fails (listing, its labels, or a message's metadata, e.g. a revoked login) shows in
 `errors` and the others still answer; only a message that vanished between list and get (404) is skipped silently."""
-import base64, binascii, email.utils, json, re, time, urllib.parse
-from collections.abc import Collection
+import base64, binascii, json, re, urllib.parse
 from typing import Any
 
+import gmailops
 from core import ACC, POOL, db, gmail, header, labels
 from guard import is_protected, protected_set
+from mailmeta import Item, forget, forget_thread, meta
 
-Item = dict[str, Any]   # a message as the page gets it (meta())
 Page = dict[str, dict[str, Any]]   # account id -> {"t": Gmail page token, "b": held-back message ids}
 
-_meta: dict[tuple[str, str], tuple[float, Item]] = {}  # (account id, message id) -> (time, item)
 
 
 SCOPES = ("inbox", "all", "sent", "spamtrash", "label")
 SEARCH_PAGE_MAX = 50  # results per search page, all accounts together
 MESSAGE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")  # path-safe; Gmail ids are hex
-
-
-def folder_of(label_ids: Collection[str]) -> str:
-    """Where a message lives, for search results: Trash/Spam win, then Inbox, Sent, Drafts, else Archived."""
-    for sys_id, name in (("TRASH", "Trash"), ("SPAM", "Spam"), ("INBOX", "Inbox"), ("SENT", "Sent"), ("DRAFT", "Drafts")):
-        if sys_id in label_ids:
-            return name
-    return "Archived"
 
 
 def scope_query(scope: str, label: str | None = "") -> tuple[str, str]:
@@ -84,33 +75,6 @@ def decode_page(page: str | None) -> Page | None:
     if not ok:
         raise ValueError("bad page")
     return {k: {"t": v.get("t", ""), "b": list(v.get("b", []))} for k, v in d.items()}
-
-
-def recipients(to_header: str | None) -> str:
-    """Display form of a To header: names (or addresses), comma-separated, at most 3 then "+N"."""
-    people = [n or a for n, a in email.utils.getaddresses([to_header or ""]) if n or a]
-    return ", ".join(people[:3]) + (f" +{len(people) - 3}" if len(people) > 3 else "")
-
-
-def meta(account: dict[str, Any], mid: str) -> Item:
-    k = (account["id"], mid)
-    t, cached = _meta.get(k, (0, None))
-    if cached and time.time() - t < 120:
-        return cached
-    m = gmail(account["id"], f"/messages/{mid}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject")
-    hs = m.get("payload", {}).get("headers", [])
-    name, addr = email.utils.parseaddr(header(hs, "from"))
-    lab = labels(account["id"])
-    ids = m.get("labelIds", [])
-    item = {"account": account["id"], "email": account["email"], "id": m["id"], "threadId": m["threadId"],
-            "from": name or addr, "fromAddr": addr, "to": recipients(header(hs, "to")), "subject": header(hs, "subject") or "(no subject)",
-            "snippet": m.get("snippet", ""), "ts": int(m.get("internalDate", 0)) // 1000,
-            "unread": "UNREAD" in ids, "starred": "STARRED" in ids, "folder": folder_of(ids),
-            "labels": sorted(lab[x] for x in ids if x in lab)}
-    _meta[k] = (time.time(), item)
-    if len(_meta) > 20000:
-        _meta.clear()
-    return item
 
 
 def rules_for(items: list[Item]) -> dict[tuple[str, str], list[dict[str, str]]]:
@@ -280,19 +244,17 @@ def action(d: dict[str, Any]) -> dict[str, Any]:
     acc = d["account"]
     ACC.row(acc)
     if act == "delete":  # Trash (Gmail empties it after 30 days); gmail.modify cannot delete permanently
-        # only the chosen message, through the protected-sender guard, recorded for Undo (gmailops imports this module)
-        import gmailops
+        # only the chosen message, through the protected-sender guard, recorded for Undo
         if not mid:
             raise ValueError("choose a message")
         n, undo = gmailops.trash_chosen(acc, [mid])
         if not n:
             raise PermissionError("this email was not moved to Trash: its sender is protected or could not be checked")
-        _meta.pop((acc, mid), None)
+        forget(acc, mid)
         return {"ok": True, "count": n, "undo": undo}
     if act in ("star", "unstar") and mid:
         gmail(acc, f"/messages/{mid}/modify", "POST", ACTIONS[act])  # Gmail stars one message
     else:
         gmail(acc, f"/threads/{tid}/modify", "POST", ACTIONS[act])
-    for k in [k for k, (_, it) in list(_meta.items()) if it["threadId"] == tid and k[0] == acc]:
-        _meta.pop(k, None)
+    forget_thread(acc, tid)
     return {"ok": True}

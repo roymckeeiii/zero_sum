@@ -8,10 +8,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 from collector import CPOOL, SKIP, _store, qs
-from core import ACC, POOL, db, env_number, gmail, gmail_list, gmail_spare, header, label_id, log, pg_text, record_id
+from core import ACC, POOL, best_effort, db, env_number, gmail, gmail_list, gmail_spare, header, label_id, log, pg_text, record_id
 from guard import (frm, guard_sender, is_protected, mailbox, own_address, own_set, protected_set, removes_mail, sender_addr,
                    sender_matches, SENDER_KEY)
-from inbox import Item, meta
+from mailmeta import Item, meta
 
 MAX_BULK = env_number("MAX_BULK", 200000, 1, 10000000)  # most messages one bulk action touches per account
 # Most restored messages one undo reads back from Gmail (one metadata read each, 5 quota units), after the undo has
@@ -163,12 +163,6 @@ def _sender_lock(acc_id: str, addr: str | None, wait: float | None = None) -> It
                 _filter_locks.pop(key, None)
 
 
-def sender_busy(acc_id: str, addr: str | None) -> bool:
-    """True while some action holds or waits for this sender's lock."""
-    with _filter_locks_guard:
-        return (acc_id, (addr or "").lower()) in _filter_locks
-
-
 # After a filter POST that got no answer, Zero Sum looks for the filter right away and again after these many seconds,
 # so one Gmail makes a moment late is still found and recorded. What it claims is a filter that matches exactly and
 # was not there just before the POST. Gmail filters carry no creation time, so one edge remains: an identical filter
@@ -268,11 +262,6 @@ def remove_app_filters(acc_id: str, keys: str | Iterable[str], kinds: Iterable[s
             c.execute("DELETE FROM unified.filter WHERE account_id = %s AND filter_id = %s", (acc_id, fid))
         n += 1
     return n
-
-
-def remove_trash_filters(acc_id: str, key: str) -> int:
-    """Delete this app's send-to-Trash filters for a sender or domain (see remove_app_filters). Returns how many."""
-    return remove_app_filters(acc_id, key, kinds=("trash",))
 
 
 def _filter_covers(who: object, key: str, same_mailbox: bool) -> bool:
@@ -886,17 +875,12 @@ def sender_recent(q: dict[str, list[str]]) -> dict[str, Any]:
     addr = sender_addr(q.get("addr", [""])[0])
     n = max(1, min(int(q.get("n", ["20"])[0]), 50))
 
-    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
-        try:
-            return [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{frm(addr)} -in:trash -in:spam"), "messages", n)]
-        except Exception:  # noqa: BLE001
-            return []
+    def ids(a: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:   # a preview: an account that fails shows nothing
+        return best_effort(lambda: [(a, m["id"]) for m in gmail_list(a["id"], qs(f"{frm(addr)} -in:trash -in:spam"),
+                                                                       "messages", n)], [])
 
     def safe(p: tuple[dict[str, Any], str]) -> Item | None:
-        try:
-            return meta(*p)
-        except Exception:  # noqa: BLE001
-            return None
+        return best_effort(lambda: meta(*p), None)
     pairs = [p for lst in POOL.map(ids, ACC.list()) for p in lst]
     items = sorted((i for i in POOL.map(safe, pairs) if i), key=lambda i: -i["ts"])[:n]
     return {"addr": addr, "items": items}
