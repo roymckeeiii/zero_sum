@@ -163,12 +163,6 @@ def _sender_lock(acc_id: str, addr: str | None, wait: float | None = None) -> It
                 _filter_locks.pop(key, None)
 
 
-def sender_busy(acc_id: str, addr: str | None) -> bool:
-    """True while some action holds or waits for this sender's lock."""
-    with _filter_locks_guard:
-        return (acc_id, (addr or "").lower()) in _filter_locks
-
-
 # After a filter POST that got no answer, Zero Sum looks for the filter right away and again after these many seconds,
 # so one Gmail makes a moment late is still found and recorded. What it claims is a filter that matches exactly and
 # was not there just before the POST. Gmail filters carry no creation time, so one edge remains: an identical filter
@@ -268,11 +262,6 @@ def remove_app_filters(acc_id: str, keys: str | Iterable[str], kinds: Iterable[s
             c.execute("DELETE FROM unified.filter WHERE account_id = %s AND filter_id = %s", (acc_id, fid))
         n += 1
     return n
-
-
-def remove_trash_filters(acc_id: str, key: str) -> int:
-    """Delete this app's send-to-Trash filters for a sender or domain (see remove_app_filters). Returns how many."""
-    return remove_app_filters(acc_id, key, kinds=("trash",))
 
 
 def _filter_covers(who: object, key: str, same_mailbox: bool) -> bool:

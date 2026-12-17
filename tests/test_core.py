@@ -315,11 +315,11 @@ class Cleared(unittest.TestCase):
                             ("a", "3", "x@other.com", "trash", "block"), ("a", "4", "news@mail.shop.com", "trash", "block")]
             return fake
         with Patched(MAIL, gmail=gmail, db=recorded()):
-            self.assertEqual(gmailops.remove_trash_filters("a", "deals@shop.com"), 1)
+            self.assertEqual(gmailops.remove_app_filters("a", "deals@shop.com", kinds=("trash",)), 1)
             self.assertEqual(deleted, ["1"])
         del deleted[:]
         with Patched(MAIL, gmail=gmail, db=recorded()):
-            self.assertEqual(gmailops.remove_trash_filters("a", "@shop.com"), 2)   # the domain and its subdomains
+            self.assertEqual(gmailops.remove_app_filters("a", "@shop.com", kinds=("trash",)), 2)   # the domain and its subdomains
             self.assertEqual(deleted, ["1", "4"])
 
 

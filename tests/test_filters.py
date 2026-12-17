@@ -182,9 +182,13 @@ class OneAtATime(World):
         import gmailops
         real, held = self.g, []
 
+        def busy(acc, addr):   # some action holds or waits for this sender's lock
+            with gmailops._filter_locks_guard:
+                return (acc, addr.lower()) in gmailops._filter_locks
+
         def gmail(acc, path, method="GET", body=None, retry=True):
             if method == "POST":
-                held.append((gmailops.sender_busy(acc, S.upper()), gmailops.sender_busy(acc, "other@x.com")))
+                held.append((busy(acc, S.upper()), busy(acc, "other@x.com")))
             return real(acc, path, method, body)
         with Patched(MAIL, gmail=gmail):
             gmailops._filter("acc1", S, gmailops.TRASH_FILTER, "trash")
