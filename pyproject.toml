@@ -30,11 +30,11 @@ ignore = [
 # Strict for every file below: every function annotated, no bare generics. Each module was made strict on its own
 # before the options moved here (the shared plumbing, the web server, the sender and Quarantine actions, bulk Gmail
 # changes and undo, rule sync, the sign-in check, the Inbox Zero schema contract, the sender guard, the collector,
-# analytics, the cleanup facade, the AI provider calls and AI sort, the upstream check, the merged inbox and the test
+# analytics, the AI provider calls and AI sort, the upstream check, the merged inbox and the test
 # fakes), so a file added to the list is strict too. Of tests/, only the shared fakes are checked (the test modules
 # monkeypatch too much).
 python_version = "3.12"
-files = ["access.py", "actions.py", "ai.py", "aisort.py", "analytics.py", "app.py", "cleanup.py", "collector.py",
+files = ["access.py", "actions.py", "ai.py", "aisort.py", "analytics.py", "app.py", "collector.py",
          "core.py", "gmailops.py", "guard.py", "inbox.py", "izdb.py", "rulesync.py", "tools/check_upstream.py",
          "tests/fakes.py"]
 check_untyped_defs = true

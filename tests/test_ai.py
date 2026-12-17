@@ -7,8 +7,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import ai, cleanup  # noqa: E402
+import actions, ai, aisort, collector, gmailops, guard  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
+
+# the modules a sender action runs through; a stand-in is set in each of them that has the name
+MAIL = (guard, collector, gmailops, aisort, actions)
 
 
 def http_error(code, body=b"busy", retry_after=None):
@@ -176,19 +179,19 @@ class UntrustedContent(World):
         r = ai.suggest({"addr": "deals@shop.com"})
         self.assertEqual(r["keep_words"], [phrase, "order"])
         with self.assertRaises(ValueError):
-            cleanup.keep_query(r["keep_words"])
+            guard.keep_query(r["keep_words"])
         self.wire(json.dumps({"mode": "words", "default": "delete", "groups": [{"words": [phrase], "action": "keep"}]}))
         plan = ai.make_plan("deals@shop.com")
         self.assertEqual(plan["groups"][0]["words"], [phrase])
         with self.assertRaises(ValueError):
-            cleanup.plan_input({"addr": "deals@shop.com", "groups": plan["groups"], "default": plan["default"]})
+            actions.plan_input({"addr": "deals@shop.com", "groups": plan["groups"], "default": plan["default"]})
 
     def test_an_ai_keep_word_is_shown_as_apply_reads_it(self):
         # Apply drops a leading "-" (it would negate the word in Gmail): the page shows the word the same way
         self.wire('{"action": "delete", "keep_words": ["-order", " - receipt"], "reason": "r"}')
         r = ai.suggest({"addr": "deals@shop.com"})
         self.assertEqual(r["keep_words"], ["order", "receipt"])
-        self.assertEqual(cleanup.keep_query(r["keep_words"]), "subject:(order OR receipt)")
+        self.assertEqual(guard.keep_query(r["keep_words"]), "subject:(order OR receipt)")
 
     def test_an_injected_verdict_that_is_not_complete_changes_nothing(self):
         self.wire('{"keep": [], "drop": [1]} trust me')      # two emails were sent: one verdict is missing
@@ -218,7 +221,7 @@ class BlankRule(World):
 class SortResume(unittest.TestCase):
     def setUp(self):
         self.db, self.g = Db(), Gmail()
-        self.p = Patched(cleanup, db=self.db, gmail=self.g, ACC=Accounts("me@x.com"), log=lambda *a, **k: None,
+        self.p = Patched(MAIL, db=self.db, gmail=self.g, ACC=Accounts("me@x.com"), log=lambda *a, **k: None,
                          gmail_list=lambda a, path, key, limit: [{"id": "m1"}])
         self.p.__enter__()
         self.addCleanup(self.p.__exit__)
@@ -229,24 +232,24 @@ class SortResume(unittest.TestCase):
                   RuntimeError("Gmail POST /messages/batchModify: 503 backend"),
                   RuntimeError("Gmail GET /messages: 429 Quota exceeded"),
                   RuntimeError("Gmail GET /messages: 403 rateLimitExceeded")):
-            self.assertTrue(cleanup.transient(e), repr(e))
+            self.assertTrue(aisort.transient(e), repr(e))
         for e in (PermissionError("daily AI limit reached"), PermissionError("x is protected"),
                   ValueError("the AI did not give exactly one verdict per email; nothing was changed"),
                   RuntimeError("stopped: the AI sort was removed or changed"), RuntimeError("AI request failed: 401 no"),
                   RuntimeError("Gmail POST /settings/filters: 400 bad"), KeyError("x")):
-            self.assertFalse(cleanup.transient(e), repr(e))
+            self.assertFalse(aisort.transient(e), repr(e))
 
     def park(self, error):
         def boom(*a, **k):
             raise error
-        with Patched(cleanup, _ai_sort_ids=boom):
-            cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
+        with Patched(MAIL, _ai_sort_ids=boom):
+            aisort._ai_sort_existing("deals@shop.com", "keep news", "delete")
         return self.db.said("UPDATE unified.ai_sort SET")[-1]
 
     def test_a_transient_error_is_parked_for_retry_within_a_budget(self):
         sql, params = self.park(ai.AITransient("AI request failed after 3 tries: 503"))
         self.assertIn("retries = retries + 1", sql)
-        self.assertEqual(params[0], cleanup.SORT_RETRIES)
+        self.assertEqual(params[0], aisort.SORT_RETRIES)
         self.assertTrue(params[1].startswith("error: gave up after"))     # what the status becomes past the budget
         self.assertTrue(params[2].startswith("retry: AI request failed"))
 
@@ -256,24 +259,24 @@ class SortResume(unittest.TestCase):
         self.assertTrue(params[0].startswith("error: the AI did not"))
 
     def test_resume_picks_up_parked_retries_after_a_pause_and_a_finished_pass_clears_the_count(self):
-        cleanup.resume_ai_sorts()
+        aisort.resume_ai_sorts()
         sql = self.db.said("FROM unified.ai_sort WHERE")[0][0]
         self.assertIn("status LIKE 'retry:%%' AND updated_at < now() - make_interval(mins => 15 * greatest(retries, 1))", sql)
         # the daily AI limit counts UTC days (ai._count_call): both sides of the "a new day" test are UTC dates, whatever
         # the database session's TimeZone is (a bare updated_at::date is a local date there)
         self.assertIn("(updated_at AT TIME ZONE 'utc')::date < (now() AT TIME ZONE 'utc')::date", sql)
         self.assertNotIn("updated_at::date", sql)
-        with Patched(cleanup, _ai_sort_ids=lambda *a, **k: 0):
-            cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
+        with Patched(MAIL, _ai_sort_ids=lambda *a, **k: 0):
+            aisort._ai_sort_existing("deals@shop.com", "keep news", "delete")
         self.assertIn("status = 'active', retries = 0", self.db.said("UPDATE unified.ai_sort SET")[-1][0])
 
     def test_a_pass_replaced_by_a_new_rule_leaves_the_new_pass_status_alone(self):
         # the plan was re-applied with a new rule while this pass ran: the row changed and a newer pass took over
         self.db.on("FROM unified.ai_sort WHERE addr", [("keep news and receipts", "delete")])
         old, new = object(), object()
-        cleanup._SORT_RUNS["deals@shop.com"] = new
-        self.addCleanup(cleanup._SORT_RUNS.pop, "deals@shop.com", None)
-        cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete", old)
+        aisort._SORT_RUNS["deals@shop.com"] = new
+        self.addCleanup(aisort._SORT_RUNS.pop, "deals@shop.com", None)
+        aisort._ai_sort_existing("deals@shop.com", "keep news", "delete", old)
         self.assertEqual([s for s, _ in self.db.said("UPDATE unified.ai_sort SET status = %s")], [])
 
     def test_an_archive_sort_judges_only_inbox_mail(self):
@@ -283,8 +286,8 @@ class SortResume(unittest.TestCase):
             listed.append(path)
             return [{"id": "m1"}]
         seen = []
-        with Patched(cleanup, gmail_list=gl, _ai_sort_ids=lambda addr, rule, action, pairs, *a: seen.append(pairs) or 0):
-            cleanup._ai_sort_existing("deals@shop.com", "keep news", "archive")
+        with Patched(MAIL, gmail_list=gl, _ai_sort_ids=lambda addr, rule, action, pairs, *a: seen.append(pairs) or 0):
+            aisort._ai_sort_existing("deals@shop.com", "keep news", "archive")
         self.assertEqual(len(listed), 1)              # in:inbox only: archived mail would get no change
         self.assertEqual(len(seen[0]), 1)
 
@@ -296,8 +299,8 @@ class SortResume(unittest.TestCase):
             time.sleep(0.05)       # the pass takes a while
             inside.append(time.time())
             return 0
-        with Patched(cleanup, _ai_sort_ids=judge):
-            cleanup._ai_sort_existing("deals@shop.com", "keep news", "delete")
+        with Patched(MAIL, _ai_sort_ids=judge):
+            aisort._ai_sort_existing("deals@shop.com", "keep news", "delete")
         sql, params = self.db.said("UPDATE unified.ai_sort SET")[-1]
         self.assertIn("last_ts = to_timestamp(%s)", sql)
         self.assertNotIn("last_ts = now()", sql)
@@ -306,7 +309,7 @@ class SortResume(unittest.TestCase):
     def test_the_local_history_lookup_is_scoped_to_the_account(self):
         self.db.on("FROM unified.ai_sort WHERE addr", [("r", "keep")])
         with Patched(ai, classify=lambda rule, items: [True] * len(items)):
-            cleanup._ai_sort_ids("deals@shop.com", "r", "keep", [({"id": "acc1", "email": "me@x.com"}, "m1")])
+            aisort._ai_sort_ids("deals@shop.com", "r", "keep", [({"id": "acc1", "email": "me@x.com"}, "m1")])
         sql, params = self.db.said("SELECT account_id, id, subject")[0]
         self.assertIn("account_id = ANY(%s) AND id = ANY(%s)", sql)
         self.assertEqual(params, (["acc1"], ["m1"]))

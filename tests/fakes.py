@@ -189,19 +189,30 @@ class Accounts:
 
 
 class Patched:
-    """with Patched(module, name=value, ...): set module attributes, restore them on exit."""
+    """with Patched(module, name=value, ...): set module attributes, restore them on exit.
 
-    def __init__(self, module: types.ModuleType | object, **names: Any) -> None:
-        self.module, self.names = module, names
-        self.old: dict[str, Any] = {}
+    Given a tuple of modules, each name is set in every one of them that has it (a function imported from core, such
+    as db or gmail, is its own name in each module that imports it), and it is an error if none has it."""
+
+    def __init__(self, module: types.ModuleType | object | tuple[types.ModuleType, ...], **names: Any) -> None:
+        self.modules = module if isinstance(module, tuple) else (module,)
+        self.names = names
+        self.old: dict[str, Any] = {}                    # each name's value before, as the first module had it
+        self.undo: list[tuple[object, str, Any]] = []
 
     def __enter__(self) -> Self:
         for k, v in self.names.items():
-            self.old[k] = getattr(self.module, k)
-            setattr(self.module, k, v)
+            targets = [m for m in self.modules if hasattr(m, k)] if len(self.modules) > 1 else list(self.modules)
+            if not targets:
+                raise AttributeError(f"none of {[getattr(m, '__name__', m) for m in self.modules]} has {k}")
+            self.old[k] = getattr(targets[0], k)
+            for m in targets:
+                self.undo.append((m, k, getattr(m, k)))
+                setattr(m, k, v)
         return self
 
     def __exit__(self, *a: object) -> Literal[False]:
-        for k, v in self.old.items():
-            setattr(self.module, k, v)
+        for m, k, v in reversed(self.undo):
+            setattr(m, k, v)
+        self.undo.clear()
         return False

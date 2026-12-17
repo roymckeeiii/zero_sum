@@ -7,9 +7,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import core, inbox, cleanup, rulesync  # noqa: E402
+import actions, aisort, collector, core, gmailops, guard, inbox, rulesync  # noqa: E402
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
+from fakes import Patched  # noqa: E402
+
+# the modules a sender action runs through; a stand-in is set in each of them that has the name
+MAIL = (guard, collector, gmailops, aisort, actions)
 
 
 def encrypt_like_inbox_zero(text, versioned=False):
@@ -53,24 +57,24 @@ class Parsing(unittest.TestCase):
         self.assertEqual(inbox.body_of({"mimeType": "text/plain", "body": {"data": b("only")}}), ("text", "only"))
 
     def test_unsubscribe_header(self):
-        self.assertEqual(cleanup.parse_unsub("<mailto:u@x.com>, <https://x.com/u?a=1>"), "https://x.com/u?a=1")
-        self.assertEqual(cleanup.parse_unsub("<mailto:u@x.com>"), "mailto:u@x.com")
-        self.assertIsNone(cleanup.parse_unsub(""))
+        self.assertEqual(collector.parse_unsub("<mailto:u@x.com>, <https://x.com/u?a=1>"), "https://x.com/u?a=1")
+        self.assertEqual(collector.parse_unsub("<mailto:u@x.com>"), "mailto:u@x.com")
+        self.assertIsNone(collector.parse_unsub(""))
 
     def test_protection_matches_address_and_domain(self):
         prot = {"a@x.com", "@bank.com"}
-        self.assertTrue(cleanup.is_protected("a@x.com", prot))
-        self.assertTrue(cleanup.is_protected("alerts@bank.com", prot))
-        self.assertFalse(cleanup.is_protected("b@x.com", prot))
+        self.assertTrue(guard.is_protected("a@x.com", prot))
+        self.assertTrue(guard.is_protected("alerts@bank.com", prot))
+        self.assertFalse(guard.is_protected("b@x.com", prot))
 
     def test_protection_covers_every_spelling_of_the_same_mailbox(self):
         prot = {"johndoe@gmail.com", "alerts@bank.com", "@shop.com"}
         for addr in ("john.doe@gmail.com", "JohnDoe+news@googlemail.com", "alerts+2026@bank.com", "deals@shop.com"):
-            self.assertTrue(cleanup.is_protected(addr, prot), addr)
+            self.assertTrue(guard.is_protected(addr, prot), addr)
         for addr in ("john.doe@bank.com", "alert@bank.com", "johndoe@gmail.co"):
-            self.assertFalse(cleanup.is_protected(addr, prot), addr)
+            self.assertFalse(guard.is_protected(addr, prot), addr)
         prot.add("bob@x.org")                      # a plain set changed in place is not served stale
-        self.assertTrue(cleanup.is_protected("bob+1@x.org", prot))
+        self.assertTrue(guard.is_protected("bob+1@x.org", prot))
 
     def test_the_protected_set_carries_its_mailboxes_worked_out_once(self):
         import guard
@@ -79,36 +83,36 @@ class Parsing(unittest.TestCase):
         self.assertEqual(p.boxes, {"johndoe@gmail.com", "alerts@bank.com"})
         with Patched(guard, mailbox=lambda a: (_ for _ in ()).throw(AssertionError("worked out again"))):
             self.assertIs(guard._protected_boxes(p), p.boxes)
-        self.assertTrue(cleanup.is_protected("john.doe+x@googlemail.com", p))
+        self.assertTrue(guard.is_protected("john.doe+x@googlemail.com", p))
         with self.assertRaises(AttributeError):
             p.add("x@y.com")                       # immutable: the mailboxes cannot go stale
 
 
 class KeepWords(unittest.TestCase):
     def test_keep_query(self):
-        self.assertEqual(cleanup.keep_query(["gift", "surprise"]), "subject:(gift OR surprise)")
-        self.assertEqual(cleanup.keep_query(["order shipped"]), 'subject:("order shipped")')
-        self.assertIsNone(cleanup.keep_query([]))
-        self.assertIsNone(cleanup.keep_query(["   ", ""]))
+        self.assertEqual(guard.keep_query(["gift", "surprise"]), "subject:(gift OR surprise)")
+        self.assertEqual(guard.keep_query(["order shipped"]), 'subject:("order shipped")')
+        self.assertIsNone(guard.keep_query([]))
+        self.assertIsNone(guard.keep_query(["   ", ""]))
         with self.assertRaises(ValueError):   # a word of symbols only: refused, never dropped (tests/test_fuzz_requests.py)
-            cleanup.keep_query(["   ", "()"])
-        self.assertNotIn(")", cleanup.keep_query(["a) OR from:(x"])[len("subject:("):-1])  # no query injection
+            guard.keep_query(["   ", "()"])
+        self.assertNotIn(")", guard.keep_query(["a) OR from:(x"])[len("subject:("):-1])  # no query injection
 
     def test_a_keep_word_of_symbols_only_is_refused(self):
         # "!!!" cleans to itself but has nothing for subject:() to match, so the mail it meant to keep would get the action
         for w in ("!!!", "$$$", "%", "&", "'", "- !"):
             with self.assertRaises(ValueError, msg=w):
-                cleanup.keep_query([w])
-        self.assertEqual(cleanup.keep_query(["50%", "$5", "o'brien"]), "subject:(50% OR $5 OR o'brien)")
+                guard.keep_query([w])
+        self.assertEqual(guard.keep_query(["50%", "$5", "o'brien"]), "subject:(50% OR $5 OR o'brien)")
 
 
 class AiSort(unittest.TestCase):
     def test_labels_for_actions(self):
-        self.assertEqual(cleanup._labels_for("keep", "L"), ([], []))
-        self.assertEqual(cleanup._labels_for("quarantine", "L"), (["L"], ["INBOX"]))
-        self.assertEqual(cleanup._labels_for("delete", None), (["TRASH"], []))
+        self.assertEqual(aisort._labels_for("keep", "L"), ([], []))
+        self.assertEqual(aisort._labels_for("quarantine", "L"), (["L"], ["INBOX"]))
+        self.assertEqual(aisort._labels_for("delete", None), (["TRASH"], []))
         with self.assertRaises(ValueError):   # never sends Gmail a null label id
-            cleanup._labels_for("quarantine", None)
+            aisort._labels_for("quarantine", None)
 
     def test_classify_parses_kept_numbers(self):
         import ai
@@ -140,42 +144,42 @@ class AiSort(unittest.TestCase):
 class Guards(unittest.TestCase):
     def test_domain_protection_covers_subdomains(self):
         prot = {"@chase.com", "one@x.org"}
-        self.assertTrue(cleanup.is_protected("alerts@chase.com", prot))
-        self.assertTrue(cleanup.is_protected("no-reply@alerts.mail.chase.com", prot))
-        self.assertFalse(cleanup.is_protected("a@notchase.com", prot))
-        self.assertFalse(cleanup.is_protected("a@chase.com.evil.net", prot))
-        self.assertFalse(cleanup.is_protected("a@other.com", {"@com"}))  # a bare TLD protects nothing
-        self.assertTrue(cleanup.is_protected("one@x.org", prot))
-        self.assertFalse(cleanup.is_protected("two@x.org", prot))
+        self.assertTrue(guard.is_protected("alerts@chase.com", prot))
+        self.assertTrue(guard.is_protected("no-reply@alerts.mail.chase.com", prot))
+        self.assertFalse(guard.is_protected("a@notchase.com", prot))
+        self.assertFalse(guard.is_protected("a@chase.com.evil.net", prot))
+        self.assertFalse(guard.is_protected("a@other.com", {"@com"}))  # a bare TLD protects nothing
+        self.assertTrue(guard.is_protected("one@x.org", prot))
+        self.assertFalse(guard.is_protected("two@x.org", prot))
 
     def test_keep_words_are_refused_not_truncated(self):
         with self.assertRaises(ValueError):
-            cleanup.keep_query([f"w{i}" for i in range(11)])
-        self.assertEqual(cleanup.keep_query(["-order", " receipt "]), "subject:(order OR receipt)")
+            guard.keep_query([f"w{i}" for i in range(11)])
+        self.assertEqual(guard.keep_query(["-order", " receipt "]), "subject:(order OR receipt)")
         # every leading hyphen goes, not only the first run: "- -promo" became subject:(-promo), and a delete
         # group built on it trashed the mail whose subject did NOT say promo
-        self.assertEqual(cleanup.keep_query(["- -promo", "--sale", " - - deal"]), "subject:(promo OR sale OR deal)")
-        self.assertEqual(cleanup.keep_query(["half-price"]), "subject:(half-price)")   # inner hyphens stay
+        self.assertEqual(guard.keep_query(["- -promo", "--sale", " - - deal"]), "subject:(promo OR sale OR deal)")
+        self.assertEqual(guard.keep_query(["half-price"]), "subject:(half-price)")   # inner hyphens stay
         with self.assertRaises(ValueError):
-            cleanup.keep_query(["- - -"])
+            guard.keep_query(["- - -"])
 
     def test_a_keep_word_too_long_is_refused_not_cut_mid_word(self):
         # cut at 40 characters, "... loyal customers" became the phrase "... loyal custom": Gmail matches whole words,
         # so the mail the page showed as kept got the destructive action
         phrase = "summer sale ending soon for our loyal customers"
         with self.assertRaises(ValueError):
-            cleanup.keep_query([phrase])
+            guard.keep_query([phrase])
         with self.assertRaises(ValueError):
-            cleanup.keep_query(["x" * 41])
-        self.assertEqual(cleanup.keep_query(["x" * 40]), f"subject:({'x' * 40})")
+            guard.keep_query(["x" * 41])
+        self.assertEqual(guard.keep_query(["x" * 40]), f"subject:({'x' * 40})")
         with self.assertRaises(ValueError):
-            cleanup.plan_input({"addr": "deals@shop.com", "groups": [{"words": [phrase], "action": "keep"}],
+            actions.plan_input({"addr": "deals@shop.com", "groups": [{"words": [phrase], "action": "keep"}],
                                 "default": "delete"})
 
     def test_keep_words_that_are_gmail_operators_are_literal(self):
-        self.assertEqual(cleanup.keep_query(["OR", "order"]), 'subject:("OR" OR order)')
-        self.assertEqual(cleanup.keep_query(["and", "Around"]), 'subject:("and" OR "Around")')
-        self.assertTrue(cleanup.KEEPQ.fullmatch(cleanup.keep_query(["OR", "order"])))   # still adopted as Zero Sum's shape
+        self.assertEqual(guard.keep_query(["OR", "order"]), 'subject:("OR" OR order)')
+        self.assertEqual(guard.keep_query(["and", "Around"]), 'subject:("and" OR "Around")')
+        self.assertTrue(gmailops.KEEPQ.fullmatch(guard.keep_query(["OR", "order"])))   # still adopted as Zero Sum's shape
 
 
 class Rules(unittest.TestCase):
@@ -281,11 +285,11 @@ class FakeDb:
 
 class Cleared(unittest.TestCase):
     def test_sender_matches_addresses_and_domains(self):
-        self.assertTrue(cleanup.sender_matches("Deals@Shop.com", "deals@shop.com"))
-        self.assertFalse(cleanup.sender_matches("other@shop.com", "deals@shop.com"))
-        self.assertTrue(cleanup.sender_matches("deals@mail.shop.com", "@shop.com"))
-        self.assertFalse(cleanup.sender_matches("deals@notshop.com", "@shop.com"))
-        self.assertFalse(cleanup.sender_matches("", "@shop.com"))
+        self.assertTrue(guard.sender_matches("Deals@Shop.com", "deals@shop.com"))
+        self.assertFalse(guard.sender_matches("other@shop.com", "deals@shop.com"))
+        self.assertTrue(guard.sender_matches("deals@mail.shop.com", "@shop.com"))
+        self.assertFalse(guard.sender_matches("deals@notshop.com", "@shop.com"))
+        self.assertFalse(guard.sender_matches("", "@shop.com"))
 
     def test_protecting_removes_only_this_senders_trash_filters(self):
         # Since the app keeps a record of the filters it creates (unified.filter), "this sender's trash filters" are
@@ -310,17 +314,13 @@ class Cleared(unittest.TestCase):
             fake.filters = [("a", "1", "deals@shop.com", "trash", "block"), ("a", "2", "deals@shop.com", "star", "star"),
                             ("a", "3", "x@other.com", "trash", "block"), ("a", "4", "news@mail.shop.com", "trash", "block")]
             return fake
-        old = (cleanup.gmail, cleanup.db)
-        cleanup.gmail, cleanup.db = gmail, recorded()
-        try:
-            self.assertEqual(cleanup.remove_trash_filters("a", "deals@shop.com"), 1)
+        with Patched(MAIL, gmail=gmail, db=recorded()):
+            self.assertEqual(gmailops.remove_trash_filters("a", "deals@shop.com"), 1)
             self.assertEqual(deleted, ["1"])
-            del deleted[:]
-            cleanup.db = recorded()
-            self.assertEqual(cleanup.remove_trash_filters("a", "@shop.com"), 2)   # the domain and its subdomains
+        del deleted[:]
+        with Patched(MAIL, gmail=gmail, db=recorded()):
+            self.assertEqual(gmailops.remove_trash_filters("a", "@shop.com"), 2)   # the domain and its subdomains
             self.assertEqual(deleted, ["1", "4"])
-        finally:
-            cleanup.gmail, cleanup.db = old
 
 
 class Collector(unittest.TestCase):
@@ -332,12 +332,9 @@ class Collector(unittest.TestCase):
             if isinstance(a, Exception):
                 raise a
             return a
-        fake, old = FakeDb(), (cleanup.gmail, cleanup.db)
-        cleanup.gmail, cleanup.db = gmail, fake
-        try:
-            return cleanup._store("acc", list(answers)), fake
-        finally:
-            cleanup.gmail, cleanup.db = old
+        fake = FakeDb()
+        with Patched(MAIL, gmail=gmail, db=fake):
+            return collector._store("acc", list(answers)), fake
 
     MSG = {"id": "m1", "threadId": "t", "internalDate": "1000", "labelIds": ["INBOX"], "snippet": "s",
            "payload": {"headers": [{"name": "From", "value": "A <a@x.com>"}, {"name": "Subject", "value": "hi"}]}}
@@ -364,20 +361,16 @@ class Collector(unittest.TestCase):
 
     def test_new_mail_pass_is_not_capped_at_2000(self):
         seen = []
-        old = (cleanup.gmail_list, cleanup._store, cleanup.db)
         fake = FakeDb()
         fake.execute = lambda sql, params=None: type("R", (), {
             "fetchall": staticmethod(lambda: []),
             "fetchone": staticmethod(lambda: (1700000000, 1600000000, True) if "collect_state" in sql and "SELECT" in sql else None)})()
-        cleanup.gmail_list = lambda acc, path, key, limit: seen.append((path, limit)) or []
-        cleanup._store, cleanup.db = (lambda *a, **k: 0), fake
-        try:
-            cleanup.collect_account({"id": "acc"})
-        finally:
-            cleanup.gmail_list, cleanup._store, cleanup.db = old
+        with Patched(MAIL, gmail_list=lambda acc, path, key, limit: seen.append((path, limit)) or [],
+                     _store=lambda *a, **k: 0, db=fake):
+            collector.collect_account({"id": "acc"})
         new_pass = [limit for path, limit in seen if "after%3A" in path]
-        self.assertEqual(new_pass, [cleanup.NEW_MAIL_MAX])
-        self.assertGreaterEqual(cleanup.NEW_MAIL_MAX, 100000)
+        self.assertEqual(new_pass, [collector.NEW_MAIL_MAX])
+        self.assertGreaterEqual(collector.NEW_MAIL_MAX, 100000)
 
 
     def test_a_message_dated_in_the_future_does_not_stall_the_new_mail_pass(self):
@@ -385,12 +378,8 @@ class Collector(unittest.TestCase):
         fake = FakeDb()
         fake.execute = lambda q, params=None: sql.append(q) or type("R", (), {
             "fetchall": staticmethod(lambda: []), "fetchone": staticmethod(lambda: None)})()
-        old = (cleanup.gmail_list, cleanup._store, cleanup.db)
-        cleanup.gmail_list, cleanup._store, cleanup.db = (lambda *a, **k: []), (lambda *a, **k: 0), fake
-        try:
-            cleanup.collect_account({"id": "acc"})
-        finally:
-            cleanup.gmail_list, cleanup._store, cleanup.db = old
+        with Patched(MAIL, gmail_list=lambda *a, **k: [], _store=lambda *a, **k: 0, db=fake):
+            collector.collect_account({"id": "acc"})
         state = next(q for q in sql if "INSERT INTO unified.collect_state" in q)
         self.assertIn("least(max(ts), now())", state)          # the next pass searches after:<newest>
         self.assertNotIn(" max(ts), min(ts)", state)
@@ -414,13 +403,9 @@ class BackfillHorizon(unittest.TestCase):
             return type("R", (), {"fetchall": staticmethod(lambda: []), "fetchone": staticmethod(lambda: one)})()
         fake = FakeDb()
         fake.execute = execute
-        old = (cleanup.gmail_list, cleanup._store, cleanup.db)
-        cleanup.gmail_list = lambda acc, path, key, limit: [{"id": i} for i in batch] if "before%3A" in path else []
-        cleanup._store, cleanup.db = (lambda *a, **k: 0), fake
-        try:
-            cleanup.collect_account({"id": "acc"})
-        finally:
-            cleanup.gmail_list, cleanup._store, cleanup.db = old
+        with Patched(MAIL, gmail_list=lambda acc, path, key, limit: [{"id": i} for i in batch] if "before%3A" in path else [],
+                     _store=lambda *a, **k: 0, db=fake):
+            collector.collect_account({"id": "acc"})
         q, params = next((q, p) for q, p in sql if "INSERT INTO unified.collect_state" in q)
         self.assertNotIn("), min(ts), ", q)   # never simply the table's oldest row
         return params[1], [p for q, p in sql if "SELECT extract(epoch from min(ts))" in q]
@@ -443,7 +428,7 @@ class Previews(unittest.TestCase):
                                        (["order"], "Orders update", False), (["free shipping"], "Get FREE  Shipping", True),
                                        (["50%"], "Save 50% now", True), (["order"], "pre-order: go", True),
                                        ([""], "anything", False), (["café"], "Le Café ouvre", True)):
-            self.assertEqual(cleanup.subject_has(words, subject), expect, (words, subject))
+            self.assertEqual(guard.subject_has(words, subject), expect, (words, subject))
 
     def test_the_browser_preview_uses_the_same_rule(self):
         with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app.js"), encoding="utf-8") as f:
@@ -458,20 +443,19 @@ class SortPasses(unittest.TestCase):
         fake = FakeDb()
         fake.execute = lambda sql, params=None: type("R", (), {
             "fetchall": staticmethod(lambda: []), "fetchone": staticmethod(lambda: ("keep news", "delete"))})()
-        old = (cleanup.db, cleanup.is_protected, cleanup._batch)
         touched = []
-        cleanup.db, cleanup.is_protected = fake, (lambda addr, prot=None: False)
-        cleanup._batch = lambda *a, **k: touched.append(a)
+        p = Patched(MAIL, db=fake, is_protected=lambda addr, prot=None: False, _batch=lambda *a, **k: touched.append(a))
         mine, newer = object(), object()
-        cleanup._SORT_RUNS["a@x.com"] = newer
+        aisort._SORT_RUNS["a@x.com"] = newer
         try:
+            p.__enter__()
             with self.assertRaises(RuntimeError) as e:
-                cleanup._ai_sort_ids("a@x.com", "keep news", "delete", [({"id": "acc"}, "m1")], mine)
+                aisort._ai_sort_ids("a@x.com", "keep news", "delete", [({"id": "acc"}, "m1")], mine)
             self.assertIn("newer pass", str(e.exception))
             self.assertEqual(touched, [])
         finally:
-            cleanup._SORT_RUNS.pop("a@x.com", None)
-            cleanup.db, cleanup.is_protected, cleanup._batch = old
+            aisort._SORT_RUNS.pop("a@x.com", None)
+            p.__exit__()
 
 
 class Undo(unittest.TestCase):
@@ -506,35 +490,29 @@ class Undo(unittest.TestCase):
                 one = (self.log_row["undone"], self.log_row["started"])
             return type("R", (), {"fetchall": staticmethod(lambda: []), "fetchone": staticmethod(lambda: one)})()
         fake.execute = execute
-        self.old = (cleanup.db, cleanup.gmail, cleanup._store, cleanup.log)
-        self.old_acc, cleanup.ACC = cleanup.ACC, type("A", (), {
+        acc = type("A", (), {
             "email": staticmethod(lambda a: "me@x.com"),
             "list": staticmethod(lambda: [{"id": "acc", "email": "me@x.com", "name": "", "master": True}])})()
-        cleanup.db = fake
-        cleanup.gmail = lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {}
-        cleanup._store, cleanup.log = (lambda *a, **k: 0), (lambda *a, **k: None)
-        self.old_list, cleanup.gmail_list = cleanup.gmail_list, lambda *a, **k: []
-        self.old_bg, cleanup._background = cleanup._background, lambda fn, *a: None   # no read-back after the test
-
-    def tearDown(self):
-        cleanup.db, cleanup.gmail, cleanup._store, cleanup.log = self.old
-        cleanup.gmail_list = self.old_list
-        cleanup.ACC = self.old_acc
-        cleanup._background = self.old_bg
+        p = Patched(MAIL, ACC=acc, db=fake,
+                    gmail=lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {},
+                    _store=lambda *a, **k: 0, log=lambda *a, **k: None, gmail_list=lambda *a, **k: [],
+                    _background=lambda fn, *a: None)   # no read-back after the test
+        p.__enter__()
+        self.addCleanup(p.__exit__)
 
     def test_a_bulk_change_is_recorded_before_gmail_is_called(self):
-        cleanup._ACTION.note = "block deals@shop.com"
+        gmailops._ACTION.note = "block deals@shop.com"
         order = []
-        cleanup.gmail = lambda *a, **k: order.append("gmail") or {}
-        real = cleanup.db.execute
-        cleanup.db.execute = lambda sql, params=None: (order.append("db") if "INSERT INTO unified.action_log" in sql else None) or real(sql, params)
-        self.assertEqual(cleanup._batch("acc", ["m1", "m2"], add=["TRASH"]), 2)
+        gmailops.gmail = lambda *a, **k: order.append("gmail") or {}
+        real = gmailops.db.execute
+        gmailops.db.execute = lambda sql, params=None: (order.append("db") if "INSERT INTO unified.action_log" in sql else None) or real(sql, params)
+        self.assertEqual(gmailops._batch("acc", ["m1", "m2"], add=["TRASH"]), 2)
         self.assertEqual(order[:2], ["db", "gmail"])
         ins = [p for s, p in self.sql if "INSERT INTO unified.action_log" in s][0]
         self.assertEqual(ins, ("acc", "block deals@shop.com", ["TRASH"], [], ["m1", "m2"]))
 
     def test_undo_reverses_the_labels_and_is_not_recorded_again(self):
-        r = cleanup.undo_action({"id": 7})
+        r = gmailops.undo_action({"id": 7})
         self.assertEqual(r, {"ok": True, "restored": 2})
         path, body = self.calls[0]
         self.assertEqual((path, body), ("/messages/batchModify", {"ids": ["m1", "m2"], "addLabelIds": ["INBOX"],
@@ -543,9 +521,9 @@ class Undo(unittest.TestCase):
         self.assertTrue([s for s, _ in self.sql if "SET undone_at" in s])
 
     def test_one_change_is_undone_once_even_when_undo_is_clicked_twice(self):
-        cleanup.undo_action({"id": 7})
+        gmailops.undo_action({"id": 7})
         with self.assertRaises(ValueError) as e:
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertIn("already undone", str(e.exception))
         self.assertEqual(len(self.calls), 1)   # Gmail was asked once
         claim = [s for s, _ in self.sql if "SET undo_started_at = now()" in s][0]
@@ -556,31 +534,31 @@ class Undo(unittest.TestCase):
     def test_a_failed_undo_can_be_tried_again(self):
         def down(*a, **k):
             raise RuntimeError("Gmail POST /messages/batchModify: 500 backend error")
-        cleanup.gmail = down
+        gmailops.gmail = down
         with self.assertRaises(RuntimeError):
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertIsNone(self.log_row["undone"])   # released: not shown as undone when nothing came back
         self.assertIsNone(self.log_row["started"])
-        cleanup.gmail = lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {}
-        self.assertEqual(cleanup.undo_action({"id": 7}), {"ok": True, "restored": 2})
+        gmailops.gmail = lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {}
+        self.assertEqual(gmailops.undo_action({"id": 7}), {"ok": True, "restored": 2})
 
     def test_an_undo_cut_off_by_a_restart_can_be_run_again_after_the_lease(self):
         def killed(*a, **k):
             raise SystemExit("container stopped")   # skips every except Exception: the claim is never released
-        cleanup.gmail = killed
+        gmailops.gmail = killed
         with self.assertRaises(SystemExit):
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertEqual((self.log_row["undone"], self.log_row["started"]), (None, "now"))   # not shown as undone
-        cleanup.gmail = lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {}
+        gmailops.gmail = lambda acc, path, method="GET", body=None: self.calls.append((path, body)) or {}
         with self.assertRaises(ValueError) as e:   # while the lease runs, a second click does not start another
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertIn("being undone", str(e.exception))
         self.log_row["started"] = "old"            # the lease has run out
-        self.assertEqual(cleanup.undo_action({"id": 7})["restored"], 2)
+        self.assertEqual(gmailops.undo_action({"id": 7})["restored"], 2)
         self.assertEqual(self.log_row["undone"], "now")
 
     def test_a_long_undo_renews_its_claim_and_never_releases_one_it_lost(self):
-        cleanup.undo_action({"id": 7})
+        gmailops.undo_action({"id": 7})
         self.assertEqual(self.log_row["renewals"], 1)                  # after its one chunk
         renew = [s for s, _ in self.sql if "clock_timestamp()" in s][0]
         self.assertIn("undo_started_at = %s", renew)                   # only the claim this run holds
@@ -589,14 +567,14 @@ class Undo(unittest.TestCase):
         def taken_over(*a, **k):                                       # another run re-claimed the row meanwhile
             self.log_row["started"] = "theirs"
             raise RuntimeError("Gmail POST /messages/batchModify: 500 backend error")
-        cleanup.gmail = taken_over
+        gmailops.gmail = taken_over
         with self.assertRaises(RuntimeError):
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertEqual(self.log_row["started"], "theirs")            # their claim is not released by this run
 
     def test_a_change_in_an_account_no_longer_linked_is_neither_listed_nor_undone(self):
         claimed = []
-        real = cleanup.db.execute
+        real = gmailops.db.execute
 
         def execute(sql, params=None):
             if "SET undo_started_at = now()" in sql:   # the account filter is part of the claim itself
@@ -606,19 +584,19 @@ class Undo(unittest.TestCase):
             if "SELECT undone_at, undo_started_at FROM unified.action_log" in sql and "acc" not in params[-1]:
                 return type("R", (), {"fetchone": staticmethod(lambda: None)})()
             return real(sql, params)
-        cleanup.db.execute = execute
-        cleanup.ACC.list = lambda: [{"id": "other", "email": "o@x.com", "name": "", "master": True}]
+        gmailops.db.execute = execute
+        gmailops.ACC.list = lambda: [{"id": "other", "email": "o@x.com", "name": "", "master": True}]
         with self.assertRaises(ValueError) as e:   # "acc" was unlinked (or ACCOUNT_OWNERS leaves it out)
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertIn("no such action", str(e.exception))
         self.assertEqual(self.calls, [])            # Gmail was not called
         self.assertIsNone(self.log_row["started"])  # and the change was not claimed
         self.assertEqual(claimed[0][-1], ["other"])
 
         listed = []
-        cleanup.db.execute = lambda sql, params=None: listed.append((sql, params)) or type(
+        gmailops.db.execute = lambda sql, params=None: listed.append((sql, params)) or type(
             "R", (), {"fetchall": staticmethod(lambda: [])})()
-        self.assertEqual(cleanup.undo_list()["actions"], [])
+        self.assertEqual(gmailops.undo_list()["actions"], [])
         sql, params = listed[0]
         self.assertIn("account_id = ANY(%s)", sql)
         self.assertEqual(params[-1], ["other"])
@@ -626,11 +604,11 @@ class Undo(unittest.TestCase):
     def test_an_unknown_or_expired_change_is_refused(self):
         self.log_row["undone"] = "earlier"
         with self.assertRaises(ValueError) as e:
-            cleanup.undo_action({"id": 7})
+            gmailops.undo_action({"id": 7})
         self.assertIn("already undone", str(e.exception))
-        cleanup.db.execute = lambda sql, params=None: type("R", (), {"fetchone": staticmethod(lambda: None)})()
+        gmailops.db.execute = lambda sql, params=None: type("R", (), {"fetchone": staticmethod(lambda: None)})()
         with self.assertRaises(ValueError) as e:
-            cleanup.undo_action({"id": 8})
+            gmailops.undo_action({"id": 8})
         self.assertIn("no such action", str(e.exception))
         self.assertEqual(self.calls, [])
 
@@ -757,22 +735,17 @@ class BulkProtect(unittest.TestCase):
                 "@sofi.com; cursor.com  databricks.com\n"
                 "\n  not-a-domain  \n"
                 "docusign.net\n")
-        keys, rejected = cleanup.parse_protect_keys(text)
+        keys, rejected = guard.parse_protect_keys(text)
         self.assertEqual(keys, ["@pleasantview.org", "@docusign.net", "jane.doe@law-firm.com", "@sofi.com",
                                 "@cursor.com", "@databricks.com"])
         self.assertNotIn("@portal.example.com", keys)     # notes are not read, so nothing in them gets protected
         self.assertEqual(rejected, ["sender", "(address", "or", "domain)", "not-a-domain"])
         for k in keys:
-            self.assertTrue(cleanup.is_protected(k.lstrip("@") if "@" in k[1:] else "x" + k, set(keys)), k)
+            self.assertTrue(guard.is_protected(k.lstrip("@") if "@" in k[1:] else "x" + k, set(keys)), k)
 
     def test_nothing_usable_is_an_error_not_a_silent_success(self):
-        old = cleanup.db
-        cleanup.db = FakeDb()
-        try:
-            with self.assertRaises(ValueError):
-                cleanup.protect_many({"text": "hello there\n\n"})
-        finally:
-            cleanup.db = old
+        with Patched(MAIL, db=FakeDb()), self.assertRaises(ValueError):
+            actions.protect_many({"text": "hello there\n\n"})
 
 
 if __name__ == "__main__":

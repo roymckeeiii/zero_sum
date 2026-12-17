@@ -48,7 +48,7 @@ class Lint(unittest.TestCase):
 
         strict = {m for m in checked if all(effective(m, opt) is True for opt in self.STRICT)}
         self.assertLessEqual({"access", "actions", "app", "core", "gmailops", "izdb", "rulesync", "guard", "analytics",
-                              "cleanup", "collector", "aisort", "check_upstream", "inbox", "ai", "fakes"}, strict)
+                              "collector", "aisort", "check_upstream", "inbox", "ai", "fakes"}, strict)
 
     def test_strict_options_are_set_once_for_every_checked_file(self):
         # set in [tool.mypy] itself, so a file added to `files` is strict without a second module list to keep in step,
