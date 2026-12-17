@@ -484,16 +484,18 @@ One Python process, standard library HTTP server, no framework. `app.py` (routes
 `mailclient.py` (linked accounts, tokens, Gmail calls), `settings.py` (environment settings), `izdb.py` (the Inbox Zero
 schema contract), `guard.py` (input validation, protected senders), `collector.py` (mail metadata), `gmailops.py`
 (filters, bulk label changes, undo journal), `actions.py` (sender actions, quarantine, plans, previews), `aisort.py` and
-`ai.py` (AI), `inbox.py`, `mailmeta.py` (one message as the page shows it), `analytics.py`, `rulesync.py`, `access.py`.
+`ai.py` (AI), `inbox.py`, `mailmeta.py` (one message as the page shows it), `analytics.py`, `rulesync.py`, `access.py`. The page is `index.html` and its scripts in `js/`: ES modules
+with no build step, one per tab (`inbox`, `cleanup`, `ai`, `quarantine`, `analytics`, `rules`) plus `common.js` and
+`main.js`, which starts the page.
 
 ```sh
 pip install cryptography==43.0.3 "psycopg[binary]==3.2.3"
 python3 -m unittest discover -s tests
-node --check app.js
+for f in js/*.js; do node --check "$f"; done
 ```
 
 `pyproject.toml` holds the static-check settings: ruff, and mypy (every app module, `tools/check_upstream.py` and the
-shared test fakes in `tests/fakes.py` must be fully annotated; a `test_static` case keeps that list from shrinking). `eslint.config.mjs` holds ESLint's, core rules only, for `app.js` and the page tests.
+shared test fakes in `tests/fakes.py` must be fully annotated; a `test_static` case keeps that list from shrinking). `eslint.config.mjs` holds ESLint's, core rules only, for the page script (`js/`) and the page tests.
 `tests/test_fakes.py` holds those fakes to the signatures and errors of `core.gmail`, `core.Accounts` and psycopg.
 `tests/test_static.py` runs all three as part of the suite when the tools are installed (`pip install ruff mypy`,
 `npm install -g eslint`), and pyflakes when only that is.

@@ -1,4 +1,4 @@
-"""The 2-minute inbox refresh keeps pages added with Load more (runs app.js under node); on page one it still
+"""The 2-minute inbox refresh keeps pages added with Load more (runs the page script under node); on page one it still
 refreshes the list, and it always refreshes the account counts."""
 import os, shutil, subprocess, unittest
 

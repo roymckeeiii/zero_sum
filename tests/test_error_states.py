@@ -1,4 +1,4 @@
-"""Error states in the UI (runs app.js under node): a failed account load is shown as an error, not as "no linked
+"""Error states in the UI (runs the page script under node): a failed account load is shown as an error, not as "no linked
 accounts", and a request that never reaches the app says to reload (an expired sign-in)."""
 import os, shutil, subprocess, unittest
 

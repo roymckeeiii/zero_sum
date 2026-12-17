@@ -1,4 +1,4 @@
-"""The reader shows only the message opened last (runs app.js's open() under node): a slower answer for an earlier
+"""The reader shows only the message opened last (runs the page's open() under node): a slower answer for an earlier
 message must not replace it, since the reader's buttons and keys act on the current selection."""
 import os, shutil, subprocess, unittest
 

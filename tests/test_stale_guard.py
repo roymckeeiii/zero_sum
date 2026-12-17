@@ -1,4 +1,4 @@
-"""RFC-001885: the inbox list ignores an answer to an older search or Load more (runs app.js's loadList under node)."""
+"""RFC-001885: the inbox list ignores an answer to an older search or Load more (runs the page's loadList under node)."""
 import os, shutil, subprocess, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))

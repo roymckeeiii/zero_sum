@@ -1,4 +1,4 @@
-"""Archive in the Inbox can be undone like Delete (runs app.js's act() under node): the toast's Undo puts the thread
+"""Archive in the Inbox can be undone like Delete (runs the page's act() under node): the toast's Undo puts the thread
 back in the inbox of the same account, and is not offered for a search result that was not in the inbox."""
 import os, shutil, subprocess, unittest
 

@@ -1,5 +1,7 @@
-"""The inbox refresh keeps the search box (and its focus) in place (runs app.js under node)."""
+"""The inbox refresh keeps the search box (and its focus) in place (runs the page script under node)."""
 import os, shutil, subprocess, unittest
+
+import page
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -12,8 +14,7 @@ class SearchFocus(unittest.TestCase):
         self.assertIn("SEARCH-FOCUS OK", r.stdout)
 
     def test_shortcuts_ignore_keys_meant_for_a_text_field(self):
-        with open(os.path.join(HERE, "..", "app.js"), encoding="utf-8") as f:
-            src = f.read()
+        src = page.script()
         handler = src[src.index("document.onkeydown"):src.index('else if (e.key === "e"')]
         self.assertIn('"TEXTAREA"', handler)
         self.assertIn("isContentEditable", handler)

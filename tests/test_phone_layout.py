@@ -2,6 +2,8 @@
 sideways scrolling reaches."""
 import os, re, unittest
 
+import page
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -25,7 +27,7 @@ class PhoneCleanup(unittest.TestCase):
 
     def test_the_numbers_keep_their_names_without_the_header(self):
         self.assertIn("#c-table td[data-k]::before { content:attr(data-k)", self.phone_css())
-        js = read("app.js")
+        js = page.script()
         for k in ("Emails", "Read", "In inbox"):
             self.assertIn(f'data-k="{k}"', js)
 
@@ -41,7 +43,7 @@ class PhoneAiPlans(unittest.TestCase):
     def test_the_partly_applied_chip_wraps(self):
         # its text is longer than a 320 px card: as one unbroken chip it pushed the card sideways
         self.assertIn(".plan .chip.partial { white-space:normal;", read("index.html"))
-        self.assertIn('<span class="chip partial"', read("app.js"))
+        self.assertIn('<span class="chip partial"', page.script())
 
 
 class PhoneOtherTabs(unittest.TestCase):
@@ -61,14 +63,14 @@ class PhoneOtherTabs(unittest.TestCase):
 
     def test_analytics_accounts_are_named_numbers(self):
         self.assertIn("table.acct-table td[data-k]::before", self.phone_css())
-        js = read("app.js")
+        js = page.script()
         self.assertIn('<table class="acct-table">', js)
         for k in ("Received", "Read", "Senders", "In inbox", "Unread threads"):
             self.assertIn(f'data-k="{k}"', js)
 
     def test_reader_buttons_are_compact_without_key_hints(self):
         self.assertIn("#reader .tools .key { display:none; }", self.phone_css())
-        self.assertIn('Archive<span class="key"> (e)</span>', read("app.js"))
+        self.assertIn('Archive<span class="key"> (e)</span>', page.script())
 
 
 if __name__ == "__main__":

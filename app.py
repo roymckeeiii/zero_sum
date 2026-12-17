@@ -46,7 +46,10 @@ READ_DEADLINE = 15   # seconds a client has to send its whole request, headers a
 BODY_MIN_RATE = 8000
 DRAIN_408 = 1.0   # seconds a late request's remaining bytes are read (and dropped) after the 408, so it arrives
 SLOT_WAIT = 60   # seconds a request read in full waits for a free request slot before it is answered 503
-STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+# the page and its scripts (js/*.js, ES modules that index.html loads through js/main.js): only these files are served
+STATIC = {"/": ("index.html", "text/html; charset=utf-8")} | {
+    f"/js/{name}": (os.path.join("js", name), "text/javascript; charset=utf-8")
+    for name in ("common.js", "inbox.js", "cleanup.js", "ai.js", "quarantine.js", "analytics.js", "rules.js", "main.js")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src https://fonts.gstatic.com; img-src 'self' data: https:; "
        "connect-src 'self'; frame-src 'self' about:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
