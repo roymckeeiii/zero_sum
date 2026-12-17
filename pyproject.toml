@@ -34,9 +34,9 @@ ignore = [
 # fakes), so a file added to the list is strict too. Of tests/, only the shared fakes are checked (the test modules
 # monkeypatch too much).
 python_version = "3.12"
-files = ["access.py", "actions.py", "ai.py", "aisort.py", "analytics.py", "app.py", "collector.py",
-         "core.py", "gmailops.py", "guard.py", "inbox.py", "izdb.py", "rulesync.py", "tools/check_upstream.py",
-         "tests/fakes.py"]
+files = ["access.py", "actions.py", "ai.py", "aisort.py", "analytics.py", "app.py", "collector.py", "core.py",
+         "database.py", "gmailops.py", "guard.py", "inbox.py", "izdb.py", "mailclient.py", "rulesync.py", "settings.py",
+         "tools/check_upstream.py", "tests/fakes.py"]
 check_untyped_defs = true
 disallow_untyped_defs = true
 disallow_incomplete_defs = true

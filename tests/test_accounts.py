@@ -1,4 +1,4 @@
-"""core.Accounts: which mailboxes exist for the app (tenant scope) and how a Google access token is obtained."""
+"""mailclient.Accounts: which mailboxes exist for the app (tenant scope) and how a Google access token is obtained."""
 import datetime, io, json, os, sys, time, unittest, urllib.error, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -6,20 +6,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import core  # noqa: E402
+import mailclient  # noqa: E402
 from fakes import Db, Patched  # noqa: E402
 
 
 class Scope(unittest.TestCase):
     def test_default_is_unchanged_every_google_mailbox(self):
-        sql, params = core.accounts_query([])
+        sql, params = mailclient.accounts_query([])
         self.assertEqual(params, ())
         self.assertNotIn("userId", sql)
         self.assertNotIn('"User"', sql)
         self.assertIn("WHERE a.provider = 'google' ORDER BY ea.email", sql)
 
     def test_owners_are_applied_in_that_one_query_by_id_or_login_email(self):
-        sql, params = core.accounts_query(["cuser123", "Roy@Example.com"])
+        sql, params = mailclient.accounts_query(["cuser123", "Roy@Example.com"])
         self.assertIn('ea."userId" = ANY(%s)', sql)
         self.assertIn('lower(u.email) = ANY(%s)', sql)
         self.assertEqual(params, (["cuser123"], ["roy@example.com"]))
@@ -28,23 +28,23 @@ class Scope(unittest.TestCase):
     def test_the_account_list_uses_it_and_a_failing_scoped_query_gives_no_accounts(self):
         db = Db()
         db.on('FROM "EmailAccount"', [("a1", "me@x.com", "Me", None, None, None)])
-        with Patched(core, db=db, OWNERS=["roy@example.com"]):
-            acc = core.Accounts()
+        with Patched(mailclient, db=db, OWNERS=["roy@example.com"]):
+            acc = mailclient.Accounts()
             self.assertEqual([a["email"] for a in acc.list()], ["me@x.com"])
             self.assertEqual(db.said('FROM "EmailAccount"')[0][1], ([], ["roy@example.com"]))
 
         def broken(params):
             raise RuntimeError('column ea.userId does not exist')
         db.on('FROM "EmailAccount"', broken)
-        with Patched(core, db=db, OWNERS=["roy@example.com"]):
+        with Patched(mailclient, db=db, OWNERS=["roy@example.com"]):
             with self.assertRaises(RuntimeError):                  # never a silent fall-back to every mailbox
-                core.Accounts().list()
+                mailclient.Accounts().list()
 
 
 def encrypted(text):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     iv = os.urandom(16)
-    ct = AESGCM(core.key()).encrypt(iv, text.encode(), None)
+    ct = AESGCM(mailclient.key()).encrypt(iv, text.encode(), None)
     return (iv + ct[-16:] + ct[:-16]).hex()
 
 
@@ -58,10 +58,10 @@ class Token(unittest.TestCase):
                 raise self.answer
             return io.BytesIO(json.dumps(self.answer).encode())
         os.environ.update(GOOGLE_CLIENT_ID="cid", GOOGLE_CLIENT_SECRET="csecret")
-        p = Patched(core.urllib.request, urlopen=urlopen)
+        p = Patched(mailclient.urllib.request, urlopen=urlopen)
         p.__enter__()
         self.addCleanup(p.__exit__)
-        self.acc = core.Accounts()
+        self.acc = mailclient.Accounts()
         self.acc.at = time.time()                                  # rows are "fresh": no database read
 
     def row(self, expires_in, access="ya29.stored", refresh="1//refresh"):
@@ -130,12 +130,12 @@ class Token(unittest.TestCase):
         self.assertNotIn("1//refresh", str(e.exception))
 
     def slow_google(self, seconds=0.05):
-        fast = core.urllib.request.urlopen
+        fast = mailclient.urllib.request.urlopen
 
         def urlopen(*a, **k):
             time.sleep(seconds)   # long enough for every thread to arrive while the first refresh is out
             return fast(*a, **k)
-        p = Patched(core.urllib.request, urlopen=urlopen)
+        p = Patched(mailclient.urllib.request, urlopen=urlopen)
         p.__enter__()
         self.addCleanup(p.__exit__)
 

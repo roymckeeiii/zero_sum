@@ -1,4 +1,4 @@
-"""core.gmail: busy answers (429, 500, 503) are retried with back-off; 502 and 504, like a dropped connection, only
+"""mailclient.gmail: busy answers (429, 500, 503) are retried with back-off; 502 and 504, like a dropped connection, only
 for requests that are harmless to send twice, since the change may already have been applied; other errors are raised
 at once."""
 import io, os, sys, unittest, urllib.error
@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import core  # noqa: E402
+import mailclient  # noqa: E402
 from fakes import Patched  # noqa: E402
 
 
@@ -19,10 +19,10 @@ class Token:
 
 class Retry(unittest.TestCase):
     def setUp(self):
-        core._buckets.pop("acc-retry", None)   # a full quota bucket each time: its waits would show in `slept`
+        mailclient._buckets.pop("acc-retry", None)   # a full quota bucket each time: its waits would show in `slept`
 
     def call(self, answers, method="GET", path="/labels/INBOX"):
-        """core.gmail with urlopen answering from `answers` in turn (an exception, or a JSON reply)."""
+        """mailclient.gmail with urlopen answering from `answers` in turn (an exception, or a JSON reply)."""
         seen, slept = [], []
 
         def urlopen(req, timeout=None):
@@ -31,10 +31,10 @@ class Retry(unittest.TestCase):
             if isinstance(a, Exception):
                 raise a
             return io.BytesIO(a.encode())
-        with Patched(core.urllib.request, urlopen=urlopen), Patched(core.time, sleep=slept.append), \
-                Patched(core, ACC=Token()):
+        with Patched(mailclient.urllib.request, urlopen=urlopen), Patched(mailclient.time, sleep=slept.append), \
+                Patched(mailclient, ACC=Token()):
             try:
-                return core.gmail("acc-retry", path, method, {} if method != "GET" else None), seen, slept
+                return mailclient.gmail("acc-retry", path, method, {} if method != "GET" else None), seen, slept
             except Exception as e:  # noqa: BLE001
                 return e, seen, slept
 
@@ -82,10 +82,10 @@ class Retry(unittest.TestCase):
                 raise a
             return io.BytesIO(a.encode())
         answers = [self.http(500), self.http(401), urllib.error.HTTPError("u", 400, "x", {}, io.BytesIO(b"exists"))]
-        with Patched(core.urllib.request, urlopen=urlopen), Patched(core.time, sleep=lambda s: None), \
-                Patched(core, ACC=Fresh()):
+        with Patched(mailclient.urllib.request, urlopen=urlopen), Patched(mailclient.time, sleep=lambda s: None), \
+                Patched(mailclient, ACC=Fresh()):
             with self.assertRaises(RuntimeError) as cm:
-                core.gmail("acc-401", "/settings/filters", "POST", {})
+                mailclient.gmail("acc-401", "/settings/filters", "POST", {})
         self.assertTrue(cm.exception.retried)
         self.assertEqual(auth, ["Bearer tok", "Bearer tok", "Bearer tok2"])
         self.assertEqual(tokens, [False, True])
@@ -130,8 +130,8 @@ class Paging(unittest.TestCase):
         # new query parameter
         pages, asked = iter([{"messages": [{"id": "a"}] * 500, "nextPageToken": "x+y/z=&q=1"},
                              {"messages": [{"id": "b"}] * 500, "nextPageToken": "more"}]), []
-        with Patched(core, gmail=lambda acc, path: asked.append(path) or next(pages)):
-            got = core.gmail_list("acc", "/messages?q=in%3Ainbox", "messages", 700)
+        with Patched(mailclient, gmail=lambda acc, path: asked.append(path) or next(pages)):
+            got = mailclient.gmail_list("acc", "/messages?q=in%3Ainbox", "messages", 700)
         self.assertEqual(asked, ["/messages?q=in%3Ainbox&maxResults=500",
                                  "/messages?q=in%3Ainbox&maxResults=200&pageToken=x%2By%2Fz%3D%26q%3D1"])
         self.assertEqual(len(got), 1000)   # a page is kept whole; no third page is asked for
@@ -142,7 +142,7 @@ class Documented(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "README.md"), encoding="utf-8") as f:
             text = " ".join(f.read().split())
-        # core.gmail asks again after a dropped connection only for a GET, not for a label change
+        # mailclient.gmail asks again after a dropped connection only for a GET, not for a label change
         self.assertIn("A dropped connection (reset, timeout) is asked again only for reads:", text)
         self.assertNotIn("a dropped connection is asked again only for reads and label changes", text)
 
@@ -156,8 +156,8 @@ class LabelExists(unittest.TestCase):
                 made.append(body["name"])
                 raise RuntimeError("Gmail POST /labels: 409 Label name exists or conflicts")
             return {"labels": [{"id": "Label_9", "name": n, "type": "user"} for n in made]}
-        with Patched(core, gmail=gmail, _labels={}):
-            self.assertEqual(core.label_id("acc-l", "Receipts"), "Label_9")
+        with Patched(mailclient, gmail=gmail, _labels={}):
+            self.assertEqual(mailclient.label_id("acc-l", "Receipts"), "Label_9")
 
 
 if __name__ == "__main__":
