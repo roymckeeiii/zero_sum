@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import collector, core, inbox  # noqa: E402
+import collector, core, inbox, mailmeta  # noqa: E402
 from fakes import Db, Patched  # noqa: E402
 
 SEED, ROUNDS = 1407, 300
@@ -80,13 +80,13 @@ class Messages(unittest.TestCase):
         acc = {"id": "acc1", "email": "me@x.com"}
         for i in range(ROUNDS):
             msg = self.message(r, f"n{i}")
-            with Patched(inbox, gmail=lambda *a, msg=msg, **k: msg, labels=lambda a: {"Label_1": "Work"}):
-                item = inbox.meta(acc, f"n{i}")
+            with Patched((inbox, mailmeta), gmail=lambda *a, msg=msg, **k: msg, labels=lambda a: {"Label_1": "Work"}):
+                item = mailmeta.meta(acc, f"n{i}")
             self.assertIsInstance(item["subject"], str)
-            self.assertIsInstance(inbox.recipients(text(r)), str)
+            self.assertIsInstance(mailmeta.recipients(text(r)), str)
             u = collector.parse_unsub(text(r))
             self.assertTrue(u is None or u.lower().startswith(("https://", "mailto:")), u)
-        inbox._meta.clear()
+        mailmeta._meta.clear()
 
     def part(self, r, depth=0):
         x = r.random()

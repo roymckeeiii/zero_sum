@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import actions, aisort, collector, gmailops, guard, inbox  # noqa: E402
+import actions, aisort, collector, gmailops, guard, inbox, mailmeta  # noqa: E402
 from fakes import Accounts, Db, Gmail, Patched  # noqa: E402
 
 # the modules a sender action runs through; a stand-in is set in each of them that has the name
@@ -43,7 +43,7 @@ class InboxDelete(unittest.TestCase):
                        "aa0004": f"VIP <{VIP}>"}
         for p in (Patched(MAIL, db=self.db, gmail=self.g, ACC=self.acc, log=lambda *a, **k: None,
                           _store=lambda *a, **k: 0, _background=lambda fn, *a: None),
-                  Patched(inbox, ACC=self.acc, gmail=self.g, _meta={})):
+                  Patched((inbox, mailmeta), ACC=self.acc, gmail=self.g, _meta={})):
             p.__enter__()
             self.addCleanup(p.__exit__)
 
@@ -76,7 +76,7 @@ class InboxDelete(unittest.TestCase):
         self.db.execute = lambda sql, params=None: (order.append("journal") if "INSERT INTO unified.action_log" in sql
                                                     else None) or real(sql, params)
         g = self.g
-        inbox.gmail = gmailops.gmail = lambda *a, **k: (order.append("gmail") if a[2:3] == ("POST",) else None) or g(*a, **k)
+        inbox.gmail = mailmeta.gmail = gmailops.gmail = lambda *a, **k: (order.append("gmail") if a[2:3] == ("POST",) else None) or g(*a, **k)
         r = self.delete("aa0001")
         self.assertEqual(order[:2], ["journal", "gmail"])                     # recorded before it happens
         self.assertEqual(list(self.journal), [r["undo"]])                     # the page's Undo names this entry

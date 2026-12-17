@@ -7,7 +7,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import inbox  # noqa: E402
+import inbox, mailmeta  # noqa: E402
 from fakes import Accounts, Db, Patched  # noqa: E402
 
 
@@ -24,7 +24,7 @@ class Reader(unittest.TestCase):
                         {"name": "To", "value": "me@x.com"}, {"name": "Date", "value": "Mon, 1 Dec 2026"}],
             "parts": [part("text/plain", "plain é"), {"mimeType": "multipart/related",
                                                       "parts": [part("text/html", "<p>rich é</p>")]}]}}
-        p = Patched(inbox, ACC=Accounts("me@x.com", "two@x.com"),
+        p = Patched((inbox, mailmeta), ACC=Accounts("me@x.com", "two@x.com"),
                     gmail=lambda acc, path, *a, **k: self.reads.append((acc, path)) or msg)
         p.__enter__()
         self.addCleanup(p.__exit__)
@@ -53,7 +53,7 @@ class AccountList(unittest.TestCase):
             if acc == "acc1":
                 raise PermissionError("no usable Google login for me@x.com: re-link it in Inbox Zero")
             return {"threadsUnread": 4}
-        with Patched(inbox, ACC=Accounts("me@x.com", "two@x.com"), gmail=gmail):
+        with Patched((inbox, mailmeta), ACC=Accounts("me@x.com", "two@x.com"), gmail=gmail):
             got = {a["email"]: a for a in inbox.accounts()}
         self.assertEqual((got["two@x.com"]["unread"], got["two@x.com"]["ok"]), (4, True))
         self.assertEqual((got["me@x.com"]["unread"], got["me@x.com"]["ok"]), (0, False))
@@ -66,7 +66,7 @@ class RulesRun(unittest.TestCase):
             "acc1": [("m1", "Newsletters", "APPLIED"), ("m1", None, "APPLIED"), ("m2", "Receipts", "SKIPPED")],
             "acc2": [("m1", "Other account", "APPLIED")]}[p[0]])
         items = [{"account": "acc1", "id": "m1"}, {"account": "acc1", "id": "m2"}, {"account": "acc2", "id": "m1"}]
-        with Patched(inbox, db=db):
+        with Patched((inbox, mailmeta), db=db):
             got = inbox.rules_for(items)
             self.assertEqual(inbox.rules_for([]), {})
         self.assertEqual(got, {("acc1", "m1"): [{"name": "Newsletters", "status": "APPLIED"}],

@@ -11,7 +11,7 @@ from collector import CPOOL, SKIP, _store, qs
 from core import ACC, POOL, db, env_number, gmail, gmail_list, gmail_spare, header, label_id, log, pg_text, record_id
 from guard import (frm, guard_sender, is_protected, mailbox, own_address, own_set, protected_set, removes_mail, sender_addr,
                    sender_matches, SENDER_KEY)
-from inbox import Item, meta
+from mailmeta import Item, meta
 
 MAX_BULK = env_number("MAX_BULK", 200000, 1, 10000000)  # most messages one bulk action touches per account
 # Most restored messages one undo reads back from Gmail (one metadata read each, 5 quota units), after the undo has

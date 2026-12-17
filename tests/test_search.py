@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import inbox  # noqa: E402
+import inbox, mailmeta  # noqa: E402
 
 ACCOUNTS = [{"id": "A", "email": "a@x.com", "master": True}, {"id": "B", "email": "b@x.com", "master": False}]
 
@@ -57,14 +57,15 @@ class FakeGmail:
 class Search(unittest.TestCase):
     def setUp(self):
         saved = {(inbox, "ACC"): inbox.ACC, (inbox, "gmail"): inbox.gmail, (inbox, "labels"): inbox.labels,
+                 (mailmeta, "gmail"): mailmeta.gmail, (mailmeta, "labels"): mailmeta.labels,
                  (inbox, "rules_for"): inbox.rules_for, (inbox, "protected_set"): inbox.protected_set}
         self.addCleanup(lambda: [setattr(m, n, v) for (m, n), v in saved.items()])
-        inbox.ACC, inbox.labels = FakeAcc(), lambda acc: {}
+        inbox.ACC, inbox.labels, mailmeta.labels = FakeAcc(), (lambda acc: {}), (lambda acc: {})
         inbox.rules_for, inbox.protected_set = lambda items: {}, lambda: set()
-        inbox._meta.clear()
+        mailmeta._meta.clear()
 
     def run_search(self, fake, **params):
-        inbox.gmail = fake
+        inbox.gmail = mailmeta.gmail = fake
         return inbox.messages({k: [str(v)] for k, v in params.items()})
 
     def test_a_failed_load_more_keeps_the_accounts_place(self):
@@ -80,7 +81,7 @@ class Search(unittest.TestCase):
             return fake(acc, path, *a, **k)
         d = self.run_search(fake, scope="inbox", limit=10)
         seen = {i["id"] for i in d["items"]}
-        inbox.gmail = flaky
+        inbox.gmail = mailmeta.gmail = flaky
         nxt, errors = d["next"], []
         while nxt:
             d = inbox.messages({"scope": ["inbox"], "limit": ["10"], "page": [nxt]})
@@ -231,7 +232,7 @@ class Search(unittest.TestCase):
 
     def test_label_scope_with_unread_end_to_end(self):
         fake = FakeGmail({"A": [("a1", 300, ["Label_1"])], "B": [("b1", 200, ["Label_9"])]})
-        inbox.labels = lambda acc: {"A": {"Label_1": "Receipts 2026"}, "B": {"Label_9": "Receipts 2026"}}[acc]
+        inbox.labels = mailmeta.labels = lambda acc: {"A": {"Label_1": "Receipts 2026"}, "B": {"Label_9": "Receipts 2026"}}[acc]
         d = self.run_search(fake, scope="label", label="Receipts 2026", q="from:shop", unread=1)
         self.assertEqual(len(d["items"]), 2)
         self.assertTrue(all(q["q"] == ["from:shop is:unread"] for _, q in fake.calls))
@@ -261,7 +262,7 @@ class Search(unittest.TestCase):
     # RFC-001886 final review (2): distinct label names whose Gmail search forms collide are not merged
     def test_label_names_that_slug_alike_stay_distinct(self):
         fake = FakeGmail({"A": [("a1", 300, ["Label_1"]), ("a2", 200, ["Label_2"])], "B": [("b1", 100, ["Label_2"])]})
-        inbox.labels = lambda acc: {"A": {"Label_1": "Work/2026", "Label_2": "Work-2026"},
+        inbox.labels = mailmeta.labels = lambda acc: {"A": {"Label_1": "Work/2026", "Label_2": "Work-2026"},
                                     "B": {"Label_2": "Work-2026"}}[acc]
         d = self.run_search(fake, scope="label", label="Work/2026")
         self.assertEqual([i["id"] for i in d["items"]], ["a1"])
@@ -286,7 +287,7 @@ class Search(unittest.TestCase):
             if acc == "A":
                 raise PermissionError("Google refused the login for a@x.com (401)")
             return {"Label_1": "Receipts"}
-        inbox.labels = labels
+        inbox.labels = mailmeta.labels = labels
         d = self.run_search(fake, scope="label", label="Receipts")
         self.assertEqual([i["id"] for i in d["items"]], ["b1"])
         self.assertEqual([e["email"] for e in d["errors"]], ["a@x.com"])
@@ -295,8 +296,8 @@ class Search(unittest.TestCase):
         fake = FakeGmail({"A": [("a1", 300, ["SENT"])], "B": []})
         (it,) = self.run_search(fake, scope="sent")["items"]
         self.assertEqual((it["folder"], it["to"]), ("Sent", "Pat Doe, ops@z.com, a1@z.com"))
-        self.assertEqual(inbox.recipients("a@x.com, b@x.com, C <c@x.com>, d@x.com, e@x.com"), "a@x.com, b@x.com, C +2")
-        self.assertEqual(inbox.recipients(""), "")
+        self.assertEqual(mailmeta.recipients("a@x.com, b@x.com, C <c@x.com>, d@x.com, e@x.com"), "a@x.com, b@x.com, C +2")
+        self.assertEqual(mailmeta.recipients(""), "")
 
     def test_a_forged_page_token_cannot_add_an_account(self):
         fake = FakeGmail({"A": [("a1", 300, ["SENT"])], "B": [("b1", 200, ["SENT"])]})

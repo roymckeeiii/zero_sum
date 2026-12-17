@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("EMAIL_ENCRYPT_SECRET", "test-secret")
 os.environ.setdefault("EMAIL_ENCRYPT_SALT", "test-salt")
 
-import inbox  # noqa: E402
+import inbox, mailmeta  # noqa: E402
 from fakes import Patched  # noqa: E402
 
 
@@ -22,8 +22,8 @@ class FakeAcc:
 class Action(unittest.TestCase):
     def setUp(self):
         self.calls = []
-        for p in (Patched(inbox, ACC=FakeAcc(), gmail=lambda acc, path, method="GET", body=None: self.calls.append(
-                (acc, path, method, body)) or {}), Patched(inbox, _meta={})):
+        for p in (Patched((inbox, mailmeta), ACC=FakeAcc(), gmail=lambda acc, path, method="GET", body=None: self.calls.append(
+                (acc, path, method, body)) or {}), Patched((inbox, mailmeta), _meta={})):
             p.__enter__()
             self.addCleanup(p.__exit__)
 
@@ -67,10 +67,10 @@ class Action(unittest.TestCase):
             self.assertEqual([c[1] for c in self.calls], ["/threads/abc123/modify"], mid)
 
     def test_only_that_accounts_cached_rows_for_the_thread_are_dropped(self):
-        inbox._meta.update({("A", "m1"): (0, {"threadId": "abc123"}), ("B", "m2"): (0, {"threadId": "abc123"}),
+        mailmeta._meta.update({("A", "m1"): (0, {"threadId": "abc123"}), ("B", "m2"): (0, {"threadId": "abc123"}),
                             ("A", "m3"): (0, {"threadId": "fff999"})})
         inbox.action({"account": "A", "threadId": "abc123", "action": "archive"})
-        self.assertEqual(sorted(inbox._meta), [("A", "m3"), ("B", "m2")])
+        self.assertEqual(sorted(mailmeta._meta), [("A", "m3"), ("B", "m2")])
 
 
 if __name__ == "__main__":

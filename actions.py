@@ -17,7 +17,7 @@ from gmailops import (ARCHIVE_FILTER, AUTOMATION_KINDS, BUSY_NOTE, FOREIGN_NOTE,
                       senders_of, unchecked_note)
 from guard import (SENDER, SENDER_KEY, frm, guard_sender, is_protected, keep_query, list_field, own_address, own_set,
                    parse_protect_keys, protected_set, sender_addr, text_field)
-from inbox import Item, meta
+from mailmeta import Item, meta
 
 
 def senders(q: dict[str, list[str]]) -> dict[str, Any]:

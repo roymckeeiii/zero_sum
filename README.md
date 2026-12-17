@@ -484,7 +484,7 @@ One Python process, standard library HTTP server, no framework. `app.py` (routes
 `mailclient.py` (linked accounts, tokens, Gmail calls), `settings.py` (environment settings), `izdb.py` (the Inbox Zero
 schema contract), `guard.py` (input validation, protected senders), `collector.py` (mail metadata), `gmailops.py`
 (filters, bulk label changes, undo journal), `actions.py` (sender actions, quarantine, plans, previews), `aisort.py` and
-`ai.py` (AI), `inbox.py`, `analytics.py`, `rulesync.py`, `access.py`.
+`ai.py` (AI), `inbox.py`, `mailmeta.py` (one message as the page shows it), `analytics.py`, `rulesync.py`, `access.py`.
 
 ```sh
 pip install cryptography==43.0.3 "psycopg[binary]==3.2.3"
