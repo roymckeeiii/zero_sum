@@ -164,7 +164,7 @@ $("#ai-body").onclick = async (e) => {
       : `Apply this plan to ${p.addr} in ${p.accounts.length} account(s)? It sorts existing mail (every folder, every year) and adds Gmail filters for future mail:\n\n${lines.join("\n")}${counted}${LOOSE}`)) return;
     b.disabled = true; b.textContent = "Applying…";
     try {
-      const r = await api("/api/ai/apply", { addr: p.addr, groups: p.groups, default: p.default, mode: p.mode || "words", rule: p.keep_rule || "" });
+      const r = await api("/api/ai/apply", { addr: p.addr, groups: isAi ? [] : p.groups, default: p.default, mode: p.mode || "words", rule: p.keep_rule || "" });
       $("#ai-result").innerHTML = `<div class="card"><b>Applied: ${esc(p.addr)}</b>${partlyDone(r)}<ul>` + r.results.map((x) => `<li class="${x.ok ? "" : "err"}">${esc(x.email)}: ${esc(x.note)}</li>`).join("") + "</ul></div>";
     } catch (err) { $("#ai-result").innerHTML = `<div class="err">${esc(err.message)}</div>`; }
     forgetRecent(p.addr);

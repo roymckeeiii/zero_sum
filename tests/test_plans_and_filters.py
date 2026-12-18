@@ -41,7 +41,7 @@ class MultiSenderFilters(unittest.TestCase):
     def test_any_listed_sender_counts(self):
         S = "deals@shop.com"
         for who in (S, f"{S} OR news@other.com", f"news@other.com|{S}", f"{{news@other.com {S}}}", f"(news@other.com OR {S})",
-                    "@shop.com OR @other.com"):
+                    "@shop.com OR @other.com", f'"{S}"', f'"news@other.com" OR "{S}"', f"<{S}>", f"news@other.com, {S}"):
             self.assertTrue(gmailops._filter_covers(who, S, False), who)
         for who in ("news@other.com OR info@else.com", "{a@b.com c@d.com}", "", None, "OR"):
             self.assertFalse(gmailops._filter_covers(who, S, False), who)
