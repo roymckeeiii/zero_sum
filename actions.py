@@ -1001,6 +1001,8 @@ def apply_plan(d: dict[str, Any]) -> dict[str, Any]:
     """Apply a multi-group plan to a sender in every account that gets its mail:
     groups = [{"label", "words": [...], "action": keep|archive|quarantine|delete}] (first matching group wins, by subject),
     default = action for everything that matches no group (keep = leave it alone)."""
+    if d.get("mode") == "ai":  # AI mode ignores word groups: a hidden group the card never drew must not refuse it
+        d = {**d, "groups": []}
     addr, groups, default = plan_input(d)
     _ACTION.note = f"plan for {addr}"
     destructive = {g["action"] for g in groups} | {default}

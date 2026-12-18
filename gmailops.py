@@ -268,8 +268,9 @@ def _filter_covers(who: object, key: str, same_mailbox: bool) -> bool:
     """Does a Gmail filter's `from` value reach mail from `key` (an address or "@domain")? Its own sender or a
     subdomain of a domain key, a filter for the address's whole domain ("@shop.com", or "shop.com" as Gmail allows;
     not a bare top-level domain), and with same_mailbox (Protect) every spelling is_protected counts as the address.
-    A hand-made filter can list several senders ("a@x.com OR b@y.com", "a|b", "{a b}", "(a OR b)"): any of them counts."""
-    terms = [t for t in re.split(r"[\s|{}()]+", str(who or "").lower()) if t and t != "or"]
+    A hand-made filter can list several senders ("a@x.com OR b@y.com", "a|b", "{a b}", "(a OR b)"), quoted or in angle
+    brackets ('"a@x.com"', "<a@x.com>") or with commas: any of them counts."""
+    terms = [t for t in re.split(r'[\s|{}()"<>,]+', str(who or "").lower()) if t and t != "or"]
     return any(_covers_one(t, key, same_mailbox) for t in terms)
 
 
@@ -451,8 +452,8 @@ def undo_action(d: dict[str, Any]) -> dict[str, Any]:
         held, ids = [i for i in ids if i in mine], [i for i in ids if i not in mine]
     try:
         n = _batch(acc, ids, add=back_add, remove=back_rem, record=False, after_chunk=renew)
-        # Held mail comes out of Trash / Spam into the inbox. Mail that was only archived (an Archive or Release from
-        # the Quarantine tab) was out of the inbox before and after the change: it stays archived.
+        # Held mail comes out of Trash / Spam into the inbox. Otherwise it is left where the change put it: archived
+        # after a Quarantine Archive, in the inbox after a Release (whose undo would take it out again).
         held_add = ["INBOX"] if {"TRASH", "SPAM"} & set(back_rem) else []
         held_rem = [x for x in back_rem if x != "INBOX"]
         if held and (held_add or held_rem):
@@ -487,7 +488,8 @@ def undo_action(d: dict[str, Any]) -> dict[str, Any]:
         log("cleanup-error", f"undo #{aid}: history not refreshed: {e}"[:300], ACC.email(acc))
     note = ((f"{len(held)} from a protected sender or your own address went back to the inbox, not to where the "
              "change had taken them from") if held_add else
-            (f"{len(held)} from a protected sender or your own address stayed archived, not put back where the "
+            (f"{len(held)} from a protected sender or your own address stayed "
+             f"{'in the inbox' if 'INBOX' in back_rem else 'archived'}, not put back where the "
              "change had taken them from")) if held else ""
     log("cleanup", f"undo #{aid}: {n} messages restored" + (f"; {note}" if note else ""), ACC.email(acc))
     return {"ok": True, "restored": n, **({"held": len(held), "note": note} if held else {})}

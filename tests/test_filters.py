@@ -300,6 +300,17 @@ class BoundedWait(World):
         self.assertTrue(r["results"][0]["ok"])
         self.assertEqual(self.db.said("UPDATE unified.ai_plan SET status")[-1][1], ("applied", S))
 
+    def test_an_ai_plan_ignores_word_groups_it_never_shows(self):
+        # the AI card keeps its word groups for a switch back, and the AI keeps long words; neither may refuse AI mode
+        long_word = "Your monthly statement for the premium membership"
+        groups = [{"label": "Statements", "words": [long_word], "action": "keep"}] * 7
+        with Patched(MAIL, start_ai_sort=lambda *a: None):
+            r = actions.apply_plan({"addr": S, "groups": groups, "default": "quarantine", "mode": "ai",
+                                    "rule": "keep account statements"})
+        self.assertTrue(r["results"][0]["ok"])
+        with self.assertRaises(ValueError):   # word mode still checks them
+            actions.apply_plan({"addr": S, "groups": groups, "default": "quarantine"})
+
     def test_an_ai_plan_with_a_blank_rule_is_refused_before_anything_changes(self):
         # a rule of only spaces or line breaks is no rule: the AI would judge every email by nothing, and the default
         # action (here Trash) would take whatever it did not keep
