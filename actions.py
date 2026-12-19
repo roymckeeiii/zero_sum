@@ -594,6 +594,26 @@ def _sender_account(a: str, em: str, addr: str, act: str, kq: str | None, link: 
         return "; ".join(note) or act
 
 
+# the moving filter each filtering action makes (its step creates it before it moves the existing mail)
+_FILTER_KIND = {"unsub_delete": "trash", "block": "trash", "quarantine": "quarantine", "unsub_quarantine": "quarantine",
+                "autoarchive": "archive", "unsub_archive": "archive"}
+
+
+def _filter_live(a: str, addr: str, act: str) -> bool:
+    """Does this account hold this app's filter for the sender of the kind `act` makes? A step that failed after it
+    made the filter (moving the existing mail failed) has still replaced the sender's automation: the filter is live."""
+    kind = _FILTER_KIND.get(act)
+    if not kind:
+        return False
+    try:
+        with db() as c:
+            rows = c.execute("SELECT filter_id, addr FROM unified.filter WHERE account_id = %s AND kind = ANY(%s)",
+                             (a, [kind])).fetchall()
+    except Exception:  # noqa: BLE001  unknown: the AI sort is kept, as for any failed account
+        return False
+    return any(f == addr for _, f in rows)
+
+
 def sender_action(d: dict[str, Any]) -> dict[str, Any]:
     addr, act = text_field(d.get("addr"), "sender address").strip().lower(), d.get("action")
     if not isinstance(act, str) or act not in ACTIONS:
@@ -609,8 +629,10 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
     chosen = chosen_accounts(d)
     _ACTION.note = f"{act} {addr}"
     # each replaces the sender's automation, an AI sort included: left running, it would judge (and move) mail this
-    # action keeps. It is stopped once the action has gone through in an account, so a failure everywhere leaves it.
+    # action keeps. It is stopped once the action has gone through in an account, or once an account's new filter is
+    # live although a later step failed there, so a failure everywhere before any filter was made leaves it.
     replaces = act in FILTERING or act in ("keep", "reset")
+    stop_err: tuple[int, Exception] | None = None   # the last failed stop (row index, error): reported once, at the end
     # the history, senders read from Gmail, and recorded filters (Delete and Block drop the sender's history rows)
     acc_ids = sender_accounts(addr)
     with db() as c:
@@ -631,14 +653,23 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
             note = _sender_account(a, em, addr, act, kq, unsub.get(a, (None, False)), manual)
         except Exception as e:  # noqa: BLE001
             results.append({"email": em, "ok": False, "note": str(e)[:200]})
+            if replaces and _filter_live(a, addr, act):   # its new filter is live although a later step failed
+                try:
+                    stop_automation(addr)
+                    replaces = False
+                except Exception as se:  # noqa: BLE001
+                    stop_err = (len(results) - 1, se)
             continue
+        results.append({"email": em, "ok": True, "note": note})
         if replaces:
             try:
                 stop_automation(addr)
                 replaces = False
-            except Exception as e:  # noqa: BLE001
-                note += f"; the AI sort could not be stopped: {str(e)[:100]}"
-        results.append({"email": em, "ok": True, "note": note})
+            except Exception as e:  # noqa: BLE001  a later account tries again
+                stop_err = (len(results) - 1, e)
+    if replaces and stop_err:   # never stopped: said once, on the last account that tried
+        row, err = stop_err
+        results[row]["note"] += f"; the AI sort could not be stopped: {str(err)[:100]}"
     if replaces and not acc_ids:   # no account to act in: Keep and Reset still stop the AI sort
         stop_automation(addr)
     _ACTION.held = None

@@ -687,7 +687,7 @@ class AiSortStops(World):
         self.assertEqual([x["ok"] for x in r["results"]], [False, True], r)
         self.assertEqual(self.sorts, {})
 
-    def test_an_ai_sort_that_cannot_be_stopped_is_named_and_tried_again_in_the_next_account(self):
+    def test_an_ai_sort_that_cannot_be_stopped_is_tried_again_in_the_next_account(self):
         tries = []
 
         def down(params):
@@ -698,9 +698,56 @@ class AiSortStops(World):
         self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
         r = actions.sender_action({"addr": S, "action": "block"})
         self.assertTrue(all(x["ok"] for x in r["results"]), r)
-        self.assertIn("the AI sort could not be stopped: database is down", r["results"][0]["note"])
-        self.assertNotIn("AI sort", r["results"][1]["note"])
+        self.assertEqual(len(tries), 2, "the next account tried again")
         self.assertEqual(self.sorts, {})
+        # the second account stopped it: no row may say it is still running
+        for x in r["results"]:
+            self.assertNotIn("AI sort", x["note"], r)
+
+    def test_an_ai_sort_that_is_never_stopped_is_named_once(self):
+        def down(params):
+            raise RuntimeError("database is down")
+        self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
+        r = actions.sender_action({"addr": S, "action": "block"})
+        self.assertTrue(all(x["ok"] for x in r["results"]), r)
+        self.assertEqual(self.sorts, {S: ["keep order confirmations only", "delete"]})
+        said = [x["email"] for x in r["results"] if "the AI sort could not be stopped: database is down" in x["note"]]
+        self.assertEqual(said, ["two@x.com"], r)
+
+    def _moves_fail(self):
+        def gm(account_id, path, method="GET", body=None, retry=True):
+            if method == "POST" and "batchModify" in path:
+                raise RuntimeError("Gmail POST /messages/batchModify: 429 rateLimitExceeded")
+            return self.g(account_id, path, method, body)
+        return Patched(MAIL, gmail=gm)
+
+    def test_an_action_whose_filter_is_live_but_whose_mail_move_fails_stops_the_ai_sort(self):
+        # the step makes the filter first and moves the existing mail after: a failed move leaves the filter live,
+        # and the old AI sort would then trash (or move) the mail the action's keep word kept
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+        for act in ("block", "quarantine", "autoarchive"):
+            self.sorts[S] = ["keep order confirmations only", "delete"]
+            self.db.filters, self.g.filters = [], {}
+            with self._moves_fail():
+                r = actions.sender_action({"addr": S, "action": act, "keep": ["invoice"]})
+            self.assertFalse(any(x["ok"] for x in r["results"]), r)
+            self.assertTrue(self.live("acc1") and self.live("acc2"), act)
+            self.assertEqual(self.sorts, {}, act)
+            self.assertFalse(any("AI sort" in x["note"] for x in r["results"]), r)
+
+    def test_a_failed_action_whose_filter_is_live_and_whose_stop_fails_says_so_once(self):
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+
+        def down(params):
+            raise RuntimeError("database is down")
+        self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
+        with self._moves_fail():
+            r = actions.sender_action({"addr": S, "action": "block", "keep": ["invoice"]})
+        self.assertFalse(any(x["ok"] for x in r["results"]), r)
+        said = [x["email"] for x in r["results"] if "the AI sort could not be stopped" in x["note"]]
+        self.assertEqual(said, ["two@x.com"], r)
 
     def test_keep_stops_the_ai_sort_even_with_no_account_to_act_in(self):
         self.db.on("SELECT DISTINCT account_id FROM unified.msg", [])
