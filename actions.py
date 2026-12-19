@@ -608,8 +608,9 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
     kq = keep_query(d.get("keep")) if act in DESTRUCTIVE else None
     chosen = chosen_accounts(d)
     _ACTION.note = f"{act} {addr}"
-    if act in FILTERING or act in ("keep", "reset"):   # each replaces the sender's automation, an AI sort included:
-        stop_automation(addr)                         # left running, it would judge (and move) mail this action keeps
+    # each replaces the sender's automation, an AI sort included: left running, it would judge (and move) mail this
+    # action keeps. It is stopped once the action has gone through in an account, so a failure everywhere leaves it.
+    replaces = act in FILTERING or act in ("keep", "reset")
     # the history, senders read from Gmail, and recorded filters (Delete and Block drop the sender's history rows)
     acc_ids = sender_accounts(addr)
     with db() as c:
@@ -628,9 +629,18 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
         try:
             em = ACC.email(a)   # inside the try: an account unlinked meanwhile fails only its own row
             note = _sender_account(a, em, addr, act, kq, unsub.get(a, (None, False)), manual)
-            results.append({"email": em, "ok": True, "note": note})
         except Exception as e:  # noqa: BLE001
             results.append({"email": em, "ok": False, "note": str(e)[:200]})
+            continue
+        if replaces:
+            try:
+                stop_automation(addr)
+                replaces = False
+            except Exception as e:  # noqa: BLE001
+                note += f"; the AI sort could not be stopped: {str(e)[:100]}"
+        results.append({"email": em, "ok": True, "note": note})
+    if replaces and not acc_ids:   # no account to act in: Keep and Reset still stop the AI sort
+        stop_automation(addr)
     _ACTION.held = None
     partial = lookups_end()
     log("cleanup", f"{act} {addr}{' keep ' + kq if kq else ''}: " + "; ".join(f"{r['email']}: {r['note']}" for r in results))
@@ -837,6 +847,7 @@ def quarantine_action(d: dict[str, Any]) -> dict[str, Any]:
         except Exception as e:  # noqa: BLE001
             results.append({"email": a["email"], "ok": False, "note": str(e)[:200]})
     if act == "release" and sender:
+        stop_automation(sender)   # an AI sort would go on quarantining (or trashing) the sender's new mail
         with db() as c:
             for acc in sender_accounts(sender):
                 c.execute('UPDATE "Newsletter" SET status = NULL, "updatedAt" = now() AT TIME ZONE \'UTC\' '
