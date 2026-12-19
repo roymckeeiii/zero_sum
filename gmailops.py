@@ -118,10 +118,15 @@ def _filter(acc_id: str, addr: str, action: dict[str, list[str]], kind: str, kee
         crit["query"] = query
     if keep or negated:
         crit["negatedQuery"] = keep or negated or ""   # one of them is set here
+    made = getattr(_ACTION, "made", None)   # a sender action's account: which of its filters this step made
     with _sender_lock(acc_id, addr):   # one at a time per sender: another action's new filter is not claimed here
+        if made is not None and made.get(kind) is not True:
+            made[kind] = None   # under way: if this raises, Gmail may or may not hold it, and the record decides
         fid = _create_filter(acc_id, addr, action, kind, crit, source)
         if moves and fid:
             _recheck_protected(acc_id, addr, fid)
+        if made is not None and fid:
+            made[kind] = True   # live in Gmail and on record
         return fid
 
 
@@ -703,6 +708,8 @@ def lookup_budget() -> Callable[[int], int] | None:
 
 
 _ACTION = threading.local()   # .note: what the person asked for ("block deals@shop.com"), for the undo list
+# _ACTION.made: in one account of a sender action, the filter kinds its step made (True) or was making when it failed
+# (None: Gmail may or may not hold it); set by _filter, read by actions._filter_live
 UNDO_LEASE_MIN = 15          # an undo claimed this long ago and never finished (the process died) may run again
 UNDO_DAYS = 28               # Gmail empties Trash after 30 days: past that an undo could not bring mail back
 

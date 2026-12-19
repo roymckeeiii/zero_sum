@@ -600,17 +600,24 @@ _FILTER_KIND = {"unsub_delete": "trash", "block": "trash", "quarantine": "quaran
 
 
 def _filter_live(a: str, addr: str, act: str) -> bool:
-    """Does this account hold this app's filter for the sender of the kind `act` makes? A step that failed after it
-    made the filter (moving the existing mail failed) has still replaced the sender's automation: the filter is live."""
+    """Did this account's failed step make the filter of the kind `act` makes? A step that failed after it made the
+    filter (moving the existing mail failed) has still replaced the sender's automation: the filter is live. One that
+    failed before (removing the old filters, the label, Gmail refusing the filter) has not. The step says which; only
+    when it failed while making the filter (Gmail may hold it or not) does the record decide."""
     kind = _FILTER_KIND.get(act)
     if not kind:
         return False
+    made = getattr(_ACTION, "made", None)
+    if made is not None and kind not in made:
+        return False   # never got as far as making it
+    if made is not None and made[kind]:
+        return True    # made: live although a later step failed
     try:
         with db() as c:
             rows = c.execute("SELECT filter_id, addr FROM unified.filter WHERE account_id = %s AND kind = ANY(%s)",
                              (a, [kind])).fetchall()
-    except Exception:  # noqa: BLE001  unknown: the step that failed may have made it (it makes its filter first), and
-        return True     # an AI sort left next to it moves the mail the filter kept; a failed stop is said once below
+    except Exception:  # noqa: BLE001  unknown, and the step never said it made it: the AI sort stays, as it does
+        return False    # when the filter could not be made (stopping it then would leave the sender with neither)
     return any(f == addr for _, f in rows)
 
 
@@ -646,6 +653,7 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
     lookups_start()
     for k, a in enumerate(acc_ids):
         em = a
+        _ACTION.made = {}   # this account's own: a SenderBusy or an unlinked account never sees the last one's
         held_start()
         lookups_account(len(acc_ids) - k)
         try:
@@ -672,7 +680,7 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
         results[row]["note"] += f"; the AI sort could not be stopped: {str(err)[:100]}"
     if replaces and not acc_ids:   # no account to act in: Keep and Reset still stop the AI sort
         stop_automation(addr)
-    _ACTION.held = None
+    _ACTION.held = _ACTION.made = None
     partial = lookups_end()
     log("cleanup", f"{act} {addr}{' keep ' + kq if kq else ''}: " + "; ".join(f"{r['email']}: {r['note']}" for r in results))
     return {"results": results, "manual": manual, "partial": partial}
