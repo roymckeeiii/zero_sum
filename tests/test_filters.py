@@ -632,6 +632,42 @@ class Removed(World):
         self.assertIn("quarantine filter removed", r["results"][0]["note"])
 
 
+class AiSortStops(World):
+    """A sender action that sets up filters replaces the sender's earlier automation, an AI sort included: left running,
+    the AI sort would go on judging (and moving) the mail the newer action chose to keep."""
+
+    def setUp(self):
+        super().setUp()
+        self.sorts = {S: ["keep order confirmations only", "delete"]}   # unified.ai_sort, set up on the AI tab
+        self.db.on("SELECT addr FROM unified.ai_sort", lambda p: [(a,) for a in self.sorts])
+        self.db.on("DELETE FROM unified.ai_sort WHERE addr", lambda p: self.sorts.pop(p[0], None) and [])
+        self.db.on("SELECT addr, rule, action, extract(epoch from last_ts) FROM unified.ai_sort",
+                   lambda p: [(a, r, x, 0) for a, (r, x) in self.sorts.items()])
+        self.db.on("SELECT rule, action FROM unified.ai_sort",
+                   lambda p: [tuple(self.sorts[p[0]])] if p[0] in self.sorts else [])
+
+    def test_every_filtering_action_stops_the_ai_sort(self):
+        for act in sorted(actions.FILTERING) + ["keep", "reset"]:
+            self.sorts[S] = ["keep order confirmations only", "delete"]
+            keep = ["invoice"] if act in actions.DESTRUCTIVE else None
+            with Patched(MAIL, _one_click=lambda url: True):
+                actions.sender_action({"addr": S, "action": act, "keep": keep, "accounts": ["acc1"]})
+            self.assertEqual(self.sorts, {}, act)
+
+    def test_mail_kept_by_an_auto_archive_is_not_trashed_by_the_old_ai_sort(self):
+        import ai
+        self.db.on("SELECT DISTINCT account_id FROM unified.msg", [("acc1",)])
+        self.db.on("SELECT account_id, id, subject", [("acc1", "inv01", "Your invoice #123", "")])
+        self.g.found["from:"] = []
+        self.g.meta = {"inv01": S}
+        with Patched(ai, KEY="k", classify=lambda rule, items: [False] * len(items)):   # the old rule: "not an order"
+            actions.sender_action({"addr": S, "action": "autoarchive", "keep": ["invoice"], "accounts": ["acc1"]})
+            self.g.found["from:"] = ["inv01"]   # an invoice arrives: the keep word leaves it in the inbox, starred
+            self.g.calls.clear()
+            aisort.ai_sort_new()
+        self.assertEqual(self.g.changes("batchModify"), [])
+
+
 class SenderAccounts(World):
     """A sender action reaches every linked account that knows the sender locally: its collected history
     (unified.msg), senders read from Gmail for mail the back-fill has not reached (unified.sender_seen), and filters on

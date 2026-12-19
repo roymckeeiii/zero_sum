@@ -608,8 +608,8 @@ def sender_action(d: dict[str, Any]) -> dict[str, Any]:
     kq = keep_query(d.get("keep")) if act in DESTRUCTIVE else None
     chosen = chosen_accounts(d)
     _ACTION.note = f"{act} {addr}"
-    if act in ("keep", "reset"):
-        stop_automation(addr)
+    if act in FILTERING or act in ("keep", "reset"):   # each replaces the sender's automation, an AI sort included:
+        stop_automation(addr)                         # left running, it would judge (and move) mail this action keeps
     # the history, senders read from Gmail, and recorded filters (Delete and Block drop the sender's history rows)
     acc_ids = sender_accounts(addr)
     with db() as c:
