@@ -57,6 +57,16 @@ def rule_key(rule: str, action: str) -> str:
     return hashlib.sha256(f"{action}\n{rule}".encode()).hexdigest()[:16]
 
 
+def _record_judged(rows: list[tuple[str, str, str, str]]) -> None:
+    """Note (addr, rule key, account id, message id) rows as judged under that rule, so they are not judged again."""
+    if not rows:
+        return
+    with db() as c:
+        with c.cursor() as cur:
+            cur.executemany("INSERT INTO unified.ai_sorted (addr, rule_key, account_id, id) VALUES (%s, %s, %s, %s) "
+                            "ON CONFLICT (account_id, id, rule_key) DO NOTHING", rows)
+
+
 def _ai_sort_ids(addr: str, rule: str, action: str, pairs: list[Pair], token: object | None = None,
                  archived: Collection[tuple[str, str]] | None = None) -> int:
     """Classify (account, message id) pairs by the rule in batches and apply `action` to the ones not kept.
@@ -112,6 +122,9 @@ def _ai_sort_ids(addr: str, rule: str, action: str, pairs: list[Pair], token: ob
                 kept += 1
             else:
                 by_acc.setdefault(a["id"], []).append(m["id"])
+        # "keep" verdicts change nothing, so nothing can fail them: recorded now, so another account's failed change
+        # below does not send them to the AI again (a second verdict could move mail the first one kept)
+        _record_judged([(addr, rk, a["id"], m["id"]) for (a, m), k in zip(metas, verdicts) if k])
         for acc_id, ids in by_acc.items():
             lid = label_id(acc_id, QUARANTINE) if action == "quarantine" else None
             add, rem = _labels_for(action, lid)
@@ -125,12 +138,9 @@ def _ai_sort_ids(addr: str, rule: str, action: str, pairs: list[Pair], token: ob
             if out and (add or rest):
                 with part_note(ARCHIVED_PART if split else ""):
                     _batch(acc_id, out, add=add, remove=rest, sender=addr)
-        if metas:   # after the change went through: a batch that failed is judged again next time
-            with db() as c:
-                with c.cursor() as cur:
-                    cur.executemany("INSERT INTO unified.ai_sorted (addr, rule_key, account_id, id) VALUES (%s, %s, %s, %s) "
-                                    "ON CONFLICT (account_id, id, rule_key) DO NOTHING",
-                                    [(addr, rk, a["id"], m["id"]) for a, m in metas])
+            # after this account's change went through: an account whose change failed is judged again next time,
+            # the accounts before it are not
+            _record_judged([(addr, rk, acc_id, i) for i in by_acc[acc_id]])
         with db() as c:
             c.execute("UPDATE unified.ai_sort SET done = done + %s, kept = kept + %s, updated_at = now() WHERE addr = %s",
                       (n_chunk, sum(1 for (_, _m), k in zip(metas, verdicts) if k), addr))

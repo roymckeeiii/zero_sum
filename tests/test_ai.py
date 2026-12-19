@@ -315,6 +315,46 @@ class SortResume(unittest.TestCase):
         self.assertEqual(params, (["acc1"], ["m1"]))
 
 
+class SortVerdictsAfterAFailedChange(unittest.TestCase):
+    """One account's failed change parks the pass for a retry. The "keep" verdicts and the other accounts' changes
+    that went through stay recorded, so the retry does not ask the AI about that mail again."""
+
+    def test_kept_and_moved_mail_is_not_judged_again_after_another_accounts_change_fails(self):
+        db, g, acc = Db(), Gmail(), Accounts("me@x.com", "two@x.com")
+        a1, a2 = acc.list()
+        fail_once = {a2["id"]}
+
+        def gm(account_id, path, method="GET", body=None, retry=True):
+            if "batchModify" in path and account_id in fail_once:
+                fail_once.discard(account_id)
+                raise RuntimeError("Gmail POST /messages/batchModify: 429 rateLimitExceeded")
+            return g(account_id, path, method, body)
+        judged = set()
+        db.on("SELECT rule, action FROM unified.ai_sort", [("keep travel articles", "delete")])
+        db.on("FROM unified.ai_sorted WHERE addr",
+              lambda p: [(a, m) for a, m, rk in judged if rk == p[1] and m in p[2]])
+        db.on("INSERT INTO unified.ai_sorted", lambda p: judged.add((p[2], p[3], p[1])) or [])
+        db.on("SELECT id, from_addr FROM unified.msg", lambda p: [(i, "deals@shop.com") for i in p[1]])
+        mail = [(a1["id"], "keep01", "Ten quiet towns to visit"), (a1["id"], "drop01", "50% off today"),
+                (a2["id"], "drop02", "Flash sale")]
+        db.on("SELECT account_id, id, subject", lambda p: [(a, i, sub, "") for a, i, sub in mail if i in p[1]])
+        asked = []
+
+        def classify(rule, items):
+            asked.append([sub for sub, _ in items])
+            return ["towns" in sub for sub, _ in items]
+        with Patched(MAIL, db=db, gmail=gm, ACC=acc, log=lambda *a, **k: None), Patched(ai, KEY="k", classify=classify):
+            with self.assertRaises(RuntimeError):
+                aisort._ai_sort_ids("deals@shop.com", "keep travel articles", "delete",
+                                    [(a1, "keep01"), (a1, "drop01"), (a2, "drop02")])
+            self.assertEqual(sorted((a, m) for a, m, _ in judged), [(a1["id"], "drop01"), (a1["id"], "keep01")])
+            # the retry: drop01 is in Trash now, so Gmail's search lists only the other two
+            aisort._ai_sort_ids("deals@shop.com", "keep travel articles", "delete", [(a1, "keep01"), (a2, "drop02")])
+        self.assertEqual(asked[1:], [["Flash sale"]])
+        self.assertEqual([(c[0], c[3]["ids"]) for c in g.changes("batchModify")],
+                         [(a1["id"], ["drop01"]), (a2["id"], ["drop02"])])
+
+
 class BackgroundDefault(unittest.TestCase):
     """The background analyst sends subject lines with no click, so it runs only once someone turned it on."""
 
