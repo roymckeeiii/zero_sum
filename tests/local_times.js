@@ -1,5 +1,7 @@
-// Times from the server are shown on the viewer's clock (run with TZ=America/New_York by test_analytics.py).
+// Times from the server are shown on the viewer's clock. The expected values are New York times, so the test sets
+// that zone itself: run bare (node tests/local_times.js) it used to compare against the machine's zone.
 "use strict";
+process.env.TZ = "America/New_York";
 const assert = require("assert");
 const { load } = require("./dom_sandbox");
 
