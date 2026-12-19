@@ -787,6 +787,86 @@ class AiSortStops(World):
         said = [x["email"] for x in r["results"] if "the AI sort could not be stopped: database is down" in x["note"]]
         self.assertEqual(said, ["two@x.com"], r)
 
+    def test_an_action_that_fails_before_its_filter_keeps_the_ai_sort_when_the_filter_check_hits_a_db_error(self):
+        # nothing replaced the AI sort: stopping it would leave the sender with neither, whatever the record says
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+        self._filter_check_fails()
+
+        def all_fail(account_id, path, method="GET", body=None, retry=True):
+            raise RuntimeError(f"Gmail {method} {path}: 503 backendError")
+
+        def no_label(a, name, create=True):
+            raise RuntimeError("Gmail POST /labels: 503 backendError")
+        ways = [("Gmail refuses the filter", lambda: self._filters_fail("acc1", "acc2")),
+                ("every Gmail call fails", lambda: Patched(MAIL, gmail=all_fail)),
+                ("the quarantine label fails", lambda: Patched(MAIL, label_id=no_label))]
+        for why, fail in ways:
+            for act in ("block", "quarantine", "autoarchive", "unsub_delete"):
+                self.sorts[S] = ["keep order confirmations only", "delete"]
+                self.db.filters, self.g.filters = [], {}
+                with fail(), Patched(MAIL, _one_click=lambda url: True):
+                    r = actions.sender_action({"addr": S, "action": act, "keep": ["invoice"]})
+                if why == "the quarantine label fails" and act != "quarantine":
+                    continue   # only Quarantine needs the label
+                self.assertFalse(any(x["ok"] for x in r["results"]), (why, act, r))
+                self.assertFalse(self.live("acc1") or self.live("acc2"), (why, act))
+                self.assertEqual(self.sorts, {S: ["keep order confirmations only", "delete"]}, (why, act))
+
+    def test_one_accounts_made_filter_is_not_taken_for_the_next_accounts(self):
+        # acc1 makes its filter and fails moving the mail, and stopping the AI sort fails there; acc2 fails before its
+        # step starts (busy sender, or the account is gone): acc1's filter is not acc2's, so acc2 asks for no stop
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+        real_lock, real_email = actions._sender_lock, self.acc.email
+
+        def busy(acc_id, addr, wait=None):
+            if acc_id == "acc2":
+                raise gmailops.SenderBusy(gmailops.BUSY_NOTE)
+            return real_lock(acc_id, addr, wait)
+
+        def gone(account_id):
+            if account_id == "acc2":
+                raise KeyError("unknown account")
+            return real_email(account_id)
+        ways = [("sender busy", lambda: Patched(actions, _sender_lock=busy)),
+                ("account gone", lambda: Patched(self.acc, email=gone))]
+        for why, fail in ways:
+            tries = []
+
+            def down(params, tries=tries):
+                tries.append(params)
+                raise RuntimeError("database is down")
+            self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
+            self.db.filters, self.g.filters = [], {}
+            with self._moves_fail(), fail():
+                r = actions.sender_action({"addr": S, "action": "block", "keep": ["invoice"]})
+            self.assertFalse(any(x["ok"] for x in r["results"]), (why, r))
+            self.assertTrue(self.live("acc1") and not self.live("acc2"), why)
+            self.assertEqual(len(tries), 1, f"{why}: only acc1's live filter asks for the stop")
+            said = [x["email"] for x in r["results"] if "the AI sort could not be stopped" in x["note"]]
+            self.assertEqual(len(said), 1, (why, r))
+
+    def test_a_step_that_fails_while_making_its_filter_leaves_the_record_to_decide(self):
+        # the sender is protected between the two checks and the filter cannot be taken back: it stays live and on
+        # record, the step cannot say it made it, and the record says it is live: the AI sort is stopped
+        calls = []
+
+        def guard(addr, *rest):
+            calls.append(addr)
+            if len(calls) == 2:
+                raise PermissionError(f"{addr} is protected")
+
+        def gm(account_id, path, method="GET", body=None, retry=True):
+            if method == "DELETE" and path.startswith("/settings/filters/"):
+                raise RuntimeError(f"Gmail DELETE {path}: 503 backendError")
+            return self.g(account_id, path, method, body)
+        with Patched(MAIL, gmail=gm), Patched((gmailops,), guard_sender=guard):
+            r = actions.sender_action({"addr": S, "action": "block", "accounts": ["acc1"]})
+        self.assertFalse(r["results"][0]["ok"], r)
+        self.assertTrue(self.live("acc1") and self.kinds("acc1") == ["trash"])
+        self.assertEqual(self.sorts, {})
+
     def test_keep_stops_the_ai_sort_even_with_no_account_to_act_in(self):
         self.db.on("SELECT DISTINCT account_id FROM unified.msg", [])
         actions.sender_action({"addr": S, "action": "keep"})
