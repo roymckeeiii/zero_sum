@@ -1,6 +1,6 @@
 """Analyze plans only senders a plan can be applied to, and Protect/Keep see a hand-made Gmail filter that lists
 several senders. Fakes only; no network."""
-import os, sys, time, unittest
+import os, sys, threading, time, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -37,6 +37,40 @@ class AnalyzePicksPlannableSenders(unittest.TestCase):
                              ["a@x.org", "b@z.net"])
 
 
+    def test_skipped_senders_at_the_top_do_not_stop_the_analyst(self):
+        """The senders plannable() drops never get a plan, so they stay the biggest unplanned ones: the analyst reads
+        on past them instead of planning nothing again once there are more of them than it reads."""
+        rows = [(f"alerts{i}@bank{i}.com", 1000 - i) for i in range(12)] + [("deals@shop.com", 300)]
+        db, acc, picked = Db(), Accounts("me@x.com"), []
+        db.protected = {a for a, _ in rows[:12]}   # a pasted keep-list: protected, but no Newsletter status
+        db.on("SELECT m.from_addr, count(*) FROM unified.msg m", lambda p: rows[:p["n"]])   # the query's LIMIT
+        db.on("SELECT m.from_addr FROM unified.msg m", lambda p: [(a,) for a, _ in rows][:p[1]])
+        with Patched(ai, db=db, KEY="k", ACC=acc, _analyze=lambda addrs, claimed=False: picked.append(list(addrs)),
+                     background_on=lambda: True), Patched(guard, db=db, ACC=acc), Patched(ai, PLANS_PER_RUN=4):
+            ai.background_plan()
+            self.assertEqual(picked, [["deals@shop.com"]])
+            ai._running["busy"] = False
+            try:
+                self.assertEqual(ai.analyze({"limit": 6}), {"started": True, "senders": 1})
+                for _ in range(50):   # "Analyze now" plans on a thread
+                    if len(picked) > 1:
+                        break
+                    time.sleep(0.01)
+            finally:
+                ai._running["busy"] = False
+        self.assertEqual(picked, [["deals@shop.com"], ["deals@shop.com"]])
+
+    def test_the_analyst_stops_reading_when_the_list_ends(self):
+        db, acc, picked = Db(), Accounts("me@x.com"), []
+        db.protected = {"keep@bank.com"}
+        db.on("SELECT m.from_addr, count(*) FROM unified.msg m", lambda p: [("keep@bank.com", 9)][:p["n"]])
+        with Patched(ai, db=db, KEY="k", ACC=acc, _analyze=lambda addrs, claimed=False: picked.append(list(addrs)),
+                     background_on=lambda: True), Patched(guard, db=db, ACC=acc):
+            ai.background_plan()
+        self.assertEqual(picked, [])
+        self.assertEqual(len(db.said("SELECT m.from_addr, count(*) FROM unified.msg m")), 1)
+
+
 class MultiSenderFilters(unittest.TestCase):
     def test_any_listed_sender_counts(self):
         S = "deals@shop.com"
@@ -57,6 +91,49 @@ class MultiSenderFilters(unittest.TestCase):
                      label_id=lambda a, n, create=True: "Label_Q"):
             r = actions.sender_action({"addr": S, "action": "protect"})
         self.assertIn("not made by Zero Sum", r["results"][0]["note"])
+
+
+class ProtectDuringAFilter(unittest.TestCase):
+    """Protect on a domain or another spelling takes another sender lock than a Block on the address, so it can run
+    between the Block's protected check and its Trash filter. The Block checks again once its filter is on record."""
+
+    def race(self, key):
+        S = "deals@shop.com"
+        db, g, acc = Db(), Gmail(), Accounts("me@x.com")
+        db.on("SELECT DISTINCT account_id FROM unified.msg", [("acc1",)]).on("DISTINCT ON (account_id)", [])
+        real_create, protect = gmailops._create_filter, []
+
+        def create(acc_id, addr, action, kind, crit, source):
+            if kind == "trash" and not protect:   # the other tab's Protect runs now, start to finish
+                t = threading.Thread(target=lambda: protect.append(actions.sender_action({"addr": key, "action": "protect"})))
+                t.start()
+                t.join()
+            return real_create(acc_id, addr, action, kind, crit, source)
+
+        with Patched(MAIL, db=db, gmail=g, ACC=acc, log=lambda *a, **k: None,
+                     gmail_list=lambda a, path, key, limit: g(a, path).get(key, []),
+                     label_id=lambda a, n, create=True: "Label_Q"), Patched(gmailops, _create_filter=create):
+            block = actions.sender_action({"addr": S, "action": "block"})
+        self.assertTrue(protect[0]["results"][0]["ok"], protect)
+        self.assertTrue(guard.is_protected(S, db.protected))
+        self.assertFalse(block["results"][0]["ok"], block)
+        self.assertIn("protected", block["results"][0]["note"])
+        self.assertEqual([(f[2], f[3]) for f in db.filters], [(key, "never_spam")])
+        self.assertEqual([f["criteria"]["from"] for f in g.filters["acc1"]], [key])
+
+    def test_protecting_the_domain_mid_block_leaves_no_trash_filter(self):
+        self.race("@shop.com")
+
+    def test_protecting_another_spelling_mid_block_leaves_no_trash_filter(self):
+        self.race("deals+promo@shop.com")
+
+    def test_a_filter_that_stays_allowed_is_kept(self):
+        db, g, acc = Db(), Gmail(), Accounts("me@x.com")
+        with Patched(MAIL, db=db, gmail=g, ACC=acc, log=lambda *a, **k: None):
+            fid = gmailops._filter("acc1", "deals@shop.com", gmailops.TRASH_FILTER, "trash")
+        self.assertTrue(fid)
+        self.assertEqual([(f[1], f[2], f[3]) for f in db.filters], [(fid, "deals@shop.com", "trash")])
+        self.assertEqual([f["id"] for f in g.filters["acc1"]], [fid])
 
 
 if __name__ == "__main__":
