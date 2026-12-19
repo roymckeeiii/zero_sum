@@ -667,6 +667,57 @@ class AiSortStops(World):
             aisort.ai_sort_new()
         self.assertEqual(self.g.changes("batchModify"), [])
 
+    def _filters_fail(self, *accounts):
+        def gm(account_id, path, method="GET", body=None, retry=True):
+            if method == "POST" and "/settings/filters" in path and account_id in accounts:
+                raise RuntimeError("Gmail POST /settings/filters: 503 backendError")
+            return self.g(account_id, path, method, body)
+        return Patched(MAIL, gmail=gm)
+
+    def test_an_action_that_fails_in_every_account_leaves_the_ai_sort_running(self):
+        for act in ("block", "quarantine", "autoarchive"):
+            with self._filters_fail("acc1", "acc2"):
+                r = actions.sender_action({"addr": S, "action": act, "keep": ["invoice"]})
+            self.assertFalse(any(x["ok"] for x in r["results"]), r)
+            self.assertEqual(self.sorts, {S: ["keep order confirmations only", "delete"]}, act)
+
+    def test_an_action_that_goes_through_in_one_account_stops_the_ai_sort(self):
+        with self._filters_fail("acc1"):
+            r = actions.sender_action({"addr": S, "action": "block", "keep": ["invoice"]})
+        self.assertEqual([x["ok"] for x in r["results"]], [False, True], r)
+        self.assertEqual(self.sorts, {})
+
+    def test_an_ai_sort_that_cannot_be_stopped_is_named_and_tried_again_in_the_next_account(self):
+        tries = []
+
+        def down(params):
+            tries.append(params)
+            if len(tries) == 1:
+                raise RuntimeError("database is down")
+            return self.sorts.pop(params[0], None) and []
+        self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
+        r = actions.sender_action({"addr": S, "action": "block"})
+        self.assertTrue(all(x["ok"] for x in r["results"]), r)
+        self.assertIn("the AI sort could not be stopped: database is down", r["results"][0]["note"])
+        self.assertNotIn("AI sort", r["results"][1]["note"])
+        self.assertEqual(self.sorts, {})
+
+    def test_keep_stops_the_ai_sort_even_with_no_account_to_act_in(self):
+        self.db.on("SELECT DISTINCT account_id FROM unified.msg", [])
+        actions.sender_action({"addr": S, "action": "keep"})
+        self.assertEqual(self.sorts, {})
+
+    def test_releasing_a_sender_from_quarantine_stops_its_ai_sort(self):
+        # the Release dialog says new mail from them reaches the inbox again: an AI sort would keep quarantining it
+        self.sorts[S] = ["keep travel articles", "quarantine"]
+        self.g.found['from:"' + S + '"'] = ["aa11bb"]
+        actions.quarantine_action({"action": "release", "sender": S})
+        self.assertEqual(self.sorts, {})
+
+    def test_releasing_chosen_messages_leaves_the_ai_sort(self):
+        actions.quarantine_action({"action": "release", "items": [{"account": "acc1", "id": "aa11bb"}]})
+        self.assertEqual(self.sorts, {S: ["keep order confirmations only", "delete"]})
+
 
 class SenderAccounts(World):
     """A sender action reaches every linked account that knows the sender locally: its collected history
