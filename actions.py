@@ -609,8 +609,8 @@ def _filter_live(a: str, addr: str, act: str) -> bool:
         with db() as c:
             rows = c.execute("SELECT filter_id, addr FROM unified.filter WHERE account_id = %s AND kind = ANY(%s)",
                              (a, [kind])).fetchall()
-    except Exception:  # noqa: BLE001  unknown: the AI sort is kept, as for any failed account
-        return False
+    except Exception:  # noqa: BLE001  unknown: the step that failed may have made it (it makes its filter first), and
+        return True     # an AI sort left next to it moves the mail the filter kept; a failed stop is said once below
     return any(f == addr for _, f in rows)
 
 

@@ -749,6 +749,44 @@ class AiSortStops(World):
         said = [x["email"] for x in r["results"] if "the AI sort could not be stopped" in x["note"]]
         self.assertEqual(said, ["two@x.com"], r)
 
+    def _filter_check_fails(self):
+        # only the read that asks whether the failed account's new filter is live (the other read has ORDER BY)
+        execute = self.db.execute
+
+        def ex(sql, params=None):
+            if "SELECT filter_id, addr FROM unified.filter" in sql and "ORDER BY" not in sql:
+                raise RuntimeError("server closed the connection unexpectedly")
+            return execute(sql, params)
+        self.db.execute = ex
+
+    def test_a_failed_action_whose_filter_check_hits_a_db_error_stops_the_ai_sort(self):
+        # the failed step may have made its filter: an AI sort kept next to it would trash the mail the keep word kept
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+        self._filter_check_fails()
+        for act in ("block", "quarantine", "autoarchive"):
+            self.sorts[S] = ["keep order confirmations only", "delete"]
+            self.db.filters, self.g.filters = [], {}
+            with self._moves_fail():
+                r = actions.sender_action({"addr": S, "action": act, "keep": ["invoice"]})
+            self.assertFalse(any(x["ok"] for x in r["results"]), r)
+            self.assertTrue(self.live("acc1") and self.live("acc2"), act)
+            self.assertEqual(self.sorts, {}, act)
+
+    def test_a_filter_check_db_error_whose_stop_also_fails_says_so_once(self):
+        self.g.found["from:"] = ["old01"]
+        self.g.meta = {"old01": S}
+        self._filter_check_fails()
+
+        def down(params):
+            raise RuntimeError("database is down")
+        self.db.on("DELETE FROM unified.ai_sort WHERE addr", down)
+        with self._moves_fail():
+            r = actions.sender_action({"addr": S, "action": "block", "keep": ["invoice"]})
+        self.assertFalse(any(x["ok"] for x in r["results"]), r)
+        said = [x["email"] for x in r["results"] if "the AI sort could not be stopped: database is down" in x["note"]]
+        self.assertEqual(said, ["two@x.com"], r)
+
     def test_keep_stops_the_ai_sort_even_with_no_account_to_act_in(self):
         self.db.on("SELECT DISTINCT account_id FROM unified.msg", [])
         actions.sender_action({"addr": S, "action": "keep"})
