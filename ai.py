@@ -8,7 +8,7 @@ a fixed set of actions, short cleaned keep words, or one verdict per numbered em
 """
 import collections, datetime, json, os, re, secrets, threading, time, urllib.error, urllib.parse, urllib.request
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -313,13 +313,16 @@ def analyze(d: dict[str, Any]) -> dict[str, Any]:
         except (TypeError, OverflowError):
             raise ValueError("bad limit") from None
         prot = protected_set()
-        with db() as c:
-            rows = c.execute(
-                "SELECT m.from_addr FROM unified.msg m WHERE m.ts > now() - interval '365 days' AND m.account_id = ANY(%s) "
-                "AND NOT EXISTS (SELECT 1 FROM unified.ai_plan p WHERE p.addr = m.from_addr) "
-                "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
-                "GROUP BY 1 ORDER BY count(*) DESC LIMIT %s", ([a["id"] for a in ACC.list()], n * 2)).fetchall()
-        addrs = plannable([r[0] for r in rows], prot)[:n]
+        live = [a["id"] for a in ACC.list()]
+
+        def top(limit: int) -> list[str]:
+            with db() as c:
+                return [r[0] for r in c.execute(
+                    "SELECT m.from_addr FROM unified.msg m WHERE m.ts > now() - interval '365 days' AND m.account_id = ANY(%s) "
+                    "AND NOT EXISTS (SELECT 1 FROM unified.ai_plan p WHERE p.addr = m.from_addr) "
+                    "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
+                    "GROUP BY 1 ORDER BY count(*) DESC LIMIT %s", (live, limit)).fetchall()]
+        addrs = _first_plannable(top, n * 2, n, prot)
     if not _claim(len(addrs)):   # another click or the background analyst got there while the senders were picked
         return {"started": False, "running": _running}
     try:
@@ -439,19 +442,37 @@ def background_plan() -> None:
     if not KEY or not background_on() or _running["busy"]:
         return
     prot = protected_set()
-    with db() as c:
-        rows = c.execute(
-            "SELECT m.from_addr, count(*) FROM unified.msg m "
-            "LEFT JOIN unified.ai_plan p ON p.addr = m.from_addr "
-            "WHERE m.subject IS NOT NULL AND m.account_id = ANY(%(live)s) AND (p.addr IS NULL OR (p.status = 'new' AND "
-            "  coalesce((p.plan->>'sampled')::int, 0) * 1.5 < (SELECT count(*) FROM unified.msg x WHERE x.from_addr = m.from_addr "
-            "  AND x.account_id = ANY(%(live)s)))) "
-            "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
-            "GROUP BY 1 HAVING count(*) >= %(min)s ORDER BY 2 DESC LIMIT %(n)s",
-            {"live": [a["id"] for a in ACC.list()], "min": MIN_EMAILS, "n": PLANS_PER_RUN * 3}).fetchall()
-    addrs = plannable([a for a, _ in rows], prot)[:PLANS_PER_RUN]
+    live = [a["id"] for a in ACC.list()]
+
+    def top(limit: int) -> list[str]:
+        with db() as c:
+            return [a for a, _ in c.execute(
+                "SELECT m.from_addr, count(*) FROM unified.msg m "
+                "LEFT JOIN unified.ai_plan p ON p.addr = m.from_addr "
+                "WHERE m.subject IS NOT NULL AND m.account_id = ANY(%(live)s) AND (p.addr IS NULL OR (p.status = 'new' AND "
+                "  coalesce((p.plan->>'sampled')::int, 0) * 1.5 < (SELECT count(*) FROM unified.msg x WHERE x.from_addr = m.from_addr "
+                "  AND x.account_id = ANY(%(live)s)))) "
+                "AND NOT EXISTS (SELECT 1 FROM \"Newsletter\" nl WHERE lower(nl.email) = m.from_addr AND nl.status IS NOT NULL) "
+                "GROUP BY 1 HAVING count(*) >= %(min)s ORDER BY 2 DESC LIMIT %(n)s",
+                {"live": live, "min": MIN_EMAILS, "n": limit}).fetchall()]
+    addrs = _first_plannable(top, PLANS_PER_RUN * 3, PLANS_PER_RUN, prot)
     if addrs:
         _analyze(addrs)
+
+
+def _first_plannable(top: Callable[[int], list[str]], limit: int, n: int, prot: Collection[str]) -> list[str]:
+    """The first n plannable senders of top(limit), the biggest senders still to plan. The senders plannable() skips
+    (protected, own addresses, "unknown") never get a plan, so they stay at the top of that list for good: read on,
+    with a bigger limit each time, until n are found or the list has no more."""
+    if n <= 0:
+        return []
+    limit = max(1, limit)
+    while True:
+        rows = top(limit)
+        addrs = plannable(rows, prot)[:n]
+        if len(addrs) >= n or len(rows) < limit:
+            return addrs
+        limit *= 4
 
 
 def plannable(addrs: Iterable[str], prot: Collection[str]) -> list[str]:

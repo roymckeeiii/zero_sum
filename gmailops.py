@@ -109,7 +109,9 @@ def _filter(acc_id: str, addr: str, action: dict[str, list[str]], kind: str, kee
     `keep` / `negated`: mail whose subject matches is left out; `query`: only mail that matches. Returns the id."""
     if kind not in FILTER_KINDS:
         raise ValueError("bad filter kind")
-    if kind in ("trash", "archive", "quarantine") or removes_mail(action.get("addLabelIds") or (), action.get("removeLabelIds") or ()):
+    moves = kind in ("trash", "archive", "quarantine") or removes_mail(action.get("addLabelIds") or (),
+                                                                       action.get("removeLabelIds") or ())
+    if moves:
         guard_sender(addr)  # whatever the caller checked: no filter may move a protected sender's future mail
     crit = {"from": addr}
     if query:
@@ -117,7 +119,28 @@ def _filter(acc_id: str, addr: str, action: dict[str, list[str]], kind: str, kee
     if keep or negated:
         crit["negatedQuery"] = keep or negated or ""   # one of them is set here
     with _sender_lock(acc_id, addr):   # one at a time per sender: another action's new filter is not claimed here
-        return _create_filter(acc_id, addr, action, kind, crit, source)
+        fid = _create_filter(acc_id, addr, action, kind, crit, source)
+        if moves and fid:
+            _recheck_protected(acc_id, addr, fid)
+        return fid
+
+
+def _recheck_protected(acc_id: str, addr: str, fid: str) -> None:
+    """Check the sender again once its new filter is on record. A Protect of its domain or of another spelling takes
+    another lock, so it can run between the check above and the filter: it commits its key and then removes the
+    filters on record, which did not hold this one yet. Checking again after this filter's row committed means one of
+    the two always sees the other. If the sender is protected now, the filter is taken back and the refusal stands."""
+    try:
+        guard_sender(addr)
+    except PermissionError:
+        try:
+            gmail(acc_id, f"/settings/filters/{fid}", "DELETE")
+        except RuntimeError as e:
+            if ": 404 " not in str(e):   # 404: Protect removed it already; otherwise it stays on record for a retry
+                raise
+        with db() as c:
+            c.execute("DELETE FROM unified.filter WHERE account_id = %s AND filter_id = %s", (acc_id, fid))
+        raise
 
 
 # (account, sender) -> [lock, how many threads hold or wait for it]; an entry goes once nobody needs it, so the dict
